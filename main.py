@@ -7,7 +7,7 @@ from pathlib import Path
 import requests
 from dotenv import load_dotenv
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 from google import genai
 from google.genai import types
@@ -40,7 +40,6 @@ GEMINI_MODELS = list(dict.fromkeys(raw_models))
 FB_PAGE_ID = os.getenv("FB_PAGE_ID", "")
 FB_PAGE_ACCESS_TOKEN = os.getenv("FB_PAGE_ACCESS_TOKEN", "")
 FB_GRAPH_VERSION = os.getenv("FB_GRAPH_VERSION", "v25.0")
-DRY_RUN = os.getenv("DRY_RUN", "true").lower() == "true"
 
 
 class CopyRequest(BaseModel):
@@ -58,7 +57,7 @@ async def home(request: Request):
     return templates.TemplateResponse(
         request=request,
         name="index.html",
-        context={"dry_run": DRY_RUN},
+        context={},
     )
 
 
@@ -69,16 +68,7 @@ async def generate_copy(payload: CopyRequest):
         raise HTTPException(status_code=400, detail="Please enter a video topic or notes first.")
 
     if not GEMINI_API_KEY:
-        if DRY_RUN:
-            return {
-                "title": f"{topic[:60]} | Must-Watch Update",
-                "description": (
-                    f"Here is a quick look at {topic}. "
-                    "Drop your thoughts in the comments below! #Video #Update"
-                ),
-                "dry_run": True,
-            }
-        raise HTTPException(status_code=500, detail="GEMINI_API_KEY is not configured in .env.")
+        raise HTTPException(status_code=500, detail="GEMINI_API_KEY is not configured.")
 
     client = genai.Client(api_key=GEMINI_API_KEY)
     prompt = (
@@ -104,7 +94,6 @@ async def generate_copy(payload: CopyRequest):
                 "title": parsed.title,
                 "description": parsed.description,
                 "model_used": model_name,
-                "dry_run": False,
             }
         except Exception as exc:
             errors.append(f"{model_name}: {exc}")
@@ -126,6 +115,12 @@ async def schedule_video(
     if not video.filename:
         raise HTTPException(status_code=400, detail="Please select a video file.")
 
+    if not (FB_PAGE_ID and FB_PAGE_ACCESS_TOKEN):
+        raise HTTPException(
+            status_code=500,
+            detail="FB_PAGE_ID and FB_PAGE_ACCESS_TOKEN must be configured.",
+        )
+
     try:
         dt = datetime.fromisoformat(scheduled_time)
         if dt.tzinfo is None:
@@ -142,24 +137,6 @@ async def schedule_video(
         )
 
     scheduled_ts = int(dt_utc.timestamp())
-
-    if DRY_RUN or not (FB_PAGE_ID and FB_PAGE_ACCESS_TOKEN):
-        if not DRY_RUN:
-            raise HTTPException(
-                status_code=500,
-                detail="FB_PAGE_ID and FB_PAGE_ACCESS_TOKEN must be set in .env (or enable DRY_RUN=true).",
-            )
-        return JSONResponse(
-            {
-                "status": "scheduled_dry_run",
-                "video_id": "dry_run_1234567890",
-                "title": title,
-                "scheduled_unix": scheduled_ts,
-                "scheduled_utc": dt_utc.isoformat(),
-                "message": "Dry-run mode active: validated inputs without calling Meta Graph API.",
-            }
-        )
-
     suffix = Path(video.filename).suffix or ".mp4"
     tmp_path = None
     try:
