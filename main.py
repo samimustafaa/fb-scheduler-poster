@@ -56,8 +56,9 @@ class GeneratedCopy(BaseModel):
 @app.get("/", response_class=HTMLResponse)
 async def home(request: Request):
     return templates.TemplateResponse(
-        "index.html",
-        {"request": request, "dry_run": DRY_RUN},
+        request=request,
+        name="index.html",
+        context={"dry_run": DRY_RUN},
     )
 
 
