@@ -28,12 +28,10 @@ templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
 
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 DEFAULT_GEMINI_MODELS = [
-    "gemini-4-neon",
-    "gemini-3.8-flash",
-    "gemini-3.6-flash",
-    "gemini-3.5-flash-lite",
-    "gemini-4-carbon",
     "gemini-2.5-flash",
+    "gemini-2.5-flash-lite",
+    "gemini-2.0-flash",
+    "gemini-2.0-flash-lite",
 ]
 preferred_model = os.getenv("GEMINI_MODEL", "").strip()
 env_models = os.getenv("GEMINI_MODELS", "").strip()
@@ -43,6 +41,7 @@ raw_models = (
     else ([preferred_model] if preferred_model else []) + DEFAULT_GEMINI_MODELS
 )
 GEMINI_MODELS = list(dict.fromkeys(raw_models))
+_WORKING_MODEL = None
 
 FB_PAGE_ID = os.getenv("FB_PAGE_ID", "")
 FB_PAGE_ACCESS_TOKEN = os.getenv("FB_PAGE_ACCESS_TOKEN", "")
@@ -253,13 +252,18 @@ async def posted_videos_page(request: Request):
 
 @app.post("/api/generate-copy")
 async def generate_copy(payload: CopyRequest):
+    global _WORKING_MODEL
+
     topic = payload.topic.strip()
     if not topic:
         raise HTTPException(status_code=400, detail="Shkruaj temën ose shënimet e videos së pari.")
     if not GEMINI_API_KEY:
         raise HTTPException(status_code=500, detail="GEMINI_API_KEY is not configured.")
 
-    client = genai.Client(api_key=GEMINI_API_KEY)
+    client = genai.Client(
+        api_key=GEMINI_API_KEY,
+        http_options=types.HttpOptions(timeout=10_000),
+    )
     prompt = (
         "Ju jeni një ekspert i marketingut në rrjetet sociale. "
         "Shkruani VETËM NË GJUHËN SHQIPE (Albanian ONLY) një titull tërheqës për video në Facebook Page "
@@ -269,25 +273,38 @@ async def generate_copy(payload: CopyRequest):
         f"Tema ose shënimet e videos: {topic}"
     )
 
+    models_to_try = (
+        [_WORKING_MODEL] + [m for m in GEMINI_MODELS if m != _WORKING_MODEL]
+        if _WORKING_MODEL
+        else GEMINI_MODELS
+    )
+
     errors = []
-    for model_name in GEMINI_MODELS:
+    for model_name in models_to_try:
         try:
+            config_kwargs = {
+                "response_mime_type": "application/json",
+                "response_schema": GeneratedCopy,
+                "temperature": 0.7,
+            }
+            if "2.5" in model_name:
+                config_kwargs["thinking_config"] = types.ThinkingConfig(thinking_budget=0)
+
             response = client.models.generate_content(
                 model=model_name,
                 contents=prompt,
-                config=types.GenerateContentConfig(
-                    response_mime_type="application/json",
-                    response_schema=GeneratedCopy,
-                    temperature=0.7,
-                ),
+                config=types.GenerateContentConfig(**config_kwargs),
             )
             parsed = GeneratedCopy.model_validate_json(response.text)
+            _WORKING_MODEL = model_name
             return {
                 "title": parsed.title,
                 "description": parsed.description,
                 "model_used": model_name,
             }
         except Exception as exc:
+            if _WORKING_MODEL == model_name:
+                _WORKING_MODEL = None
             errors.append(f"{model_name}: {exc}")
             continue
 
