@@ -19,7 +19,24 @@ app = FastAPI(title="Facebook AI Video Scheduler")
 templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
 
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
-GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+DEFAULT_GEMINI_MODELS = [
+    "gemini-4-neon",
+    "gemini-3.8-flash",
+    "gemini-3.6-flash",
+    "gemini-3.5-flash-lite",
+    "gemini-4-carbon",
+    "gemini-2.5-flash",
+]
+
+preferred_model = os.getenv("GEMINI_MODEL", "").strip()
+env_models = os.getenv("GEMINI_MODELS", "").strip()
+raw_models = (
+    [m.strip() for m in env_models.split(",") if m.strip()]
+    if env_models
+    else ([preferred_model] if preferred_model else []) + DEFAULT_GEMINI_MODELS
+)
+GEMINI_MODELS = list(dict.fromkeys(raw_models))
+
 FB_PAGE_ID = os.getenv("FB_PAGE_ID", "")
 FB_PAGE_ACCESS_TOKEN = os.getenv("FB_PAGE_ACCESS_TOKEN", "")
 FB_GRAPH_VERSION = os.getenv("FB_GRAPH_VERSION", "v25.0")
@@ -62,26 +79,40 @@ async def generate_copy(payload: CopyRequest):
             }
         raise HTTPException(status_code=500, detail="GEMINI_API_KEY is not configured in .env.")
 
-    try:
-        client = genai.Client(api_key=GEMINI_API_KEY)
-        prompt = (
-            f"Write a compelling Facebook Page video title (max 80 characters) and "
-            f"description (2-3 short sentences + 3 relevant hashtags) in a {payload.tone} tone.\n\n"
-            f"Video topic/notes: {topic}"
-        )
-        response = client.models.generate_content(
-            model=GEMINI_MODEL,
-            contents=prompt,
-            config=types.GenerateContentConfig(
-                response_mime_type="application/json",
-                response_schema=GeneratedCopy,
-                temperature=0.7,
-            ),
-        )
-        parsed = GeneratedCopy.model_validate_json(response.text)
-        return {"title": parsed.title, "description": parsed.description, "dry_run": False}
-    except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"Gemini API error: {exc}") from exc
+    client = genai.Client(api_key=GEMINI_API_KEY)
+    prompt = (
+        f"Write a compelling Facebook Page video title (max 80 characters) and "
+        f"description (2-3 short sentences + 3 relevant hashtags) in a {payload.tone} tone.\n\n"
+        f"Video topic/notes: {topic}"
+    )
+
+    errors = []
+    for model_name in GEMINI_MODELS:
+        try:
+            response = client.models.generate_content(
+                model=model_name,
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    response_mime_type="application/json",
+                    response_schema=GeneratedCopy,
+                    temperature=0.7,
+                ),
+            )
+            parsed = GeneratedCopy.model_validate_json(response.text)
+            return {
+                "title": parsed.title,
+                "description": parsed.description,
+                "model_used": model_name,
+                "dry_run": False,
+            }
+        except Exception as exc:
+            errors.append(f"{model_name}: {exc}")
+            continue
+
+    raise HTTPException(
+        status_code=502,
+        detail=f"All Gemini models failed: {' | '.join(errors)}",
+    )
 
 
 @app.post("/api/schedule-video")
