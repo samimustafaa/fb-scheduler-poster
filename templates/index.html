@@ -1,148 +1,83 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="sq">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Facebook AI Video Scheduler</title>
+  <title>Upload &amp; Schedule — Facebook AI Video Scheduler</title>
   <style>
     :root {
-      --bg: #f6f8fb;
-      --card: #ffffff;
-      --text: #111827;
-      --muted: #6b7280;
-      --border: #e5e7eb;
-      --accent: #1877f2;
-      --accent-hover: #1463cc;
-      --ai: #6d28d9;
-      --ai-hover: #5b21b6;
-      --ok-bg: #ecfdf5;
-      --ok-text: #065f46;
-      --err-bg: #fef2f2;
-      --err-text: #991b1b;
+      --bg: #f6f8fb; --card: #ffffff; --text: #111827; --muted: #6b7280;
+      --border: #e5e7eb; --accent: #1877f2; --accent-hover: #1463cc;
+      --ai: #6d28d9; --ai-hover: #5b21b6; --ok-bg: #ecfdf5; --ok-text: #065f46;
+      --err-bg: #fef2f2; --err-text: #991b1b;
     }
     * { box-sizing: border-box; }
-    body {
-      margin: 0;
-      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
-      background: var(--bg);
-      color: var(--text);
-      padding: 32px 16px;
-    }
-    .container {
-      max-width: 640px;
-      margin: 0 auto;
-      background: var(--card);
-      border: 1px solid var(--border);
-      border-radius: 16px;
-      padding: 28px;
-      box-shadow: 0 8px 24px rgba(17, 24, 39, 0.05);
-    }
+    body { margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background: var(--bg); color: var(--text); padding: 24px 16px 48px; }
+    .nav { max-width: 760px; margin: 0 auto 20px; display: flex; gap: 10px; flex-wrap: wrap; }
+    .nav a { text-decoration: none; color: var(--text); background: var(--card); border: 1px solid var(--border); padding: 9px 16px; border-radius: 10px; font-weight: 600; font-size: 0.9rem; }
+    .nav a.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+    .container { max-width: 760px; margin: 0 auto; background: var(--card); border: 1px solid var(--border); border-radius: 16px; padding: 28px; box-shadow: 0 8px 24px rgba(17, 24, 39, 0.05); }
+    .warn-banner { background: #fef3c7; color: #92400e; padding: 10px 14px; border-radius: 10px; font-size: 0.85rem; margin-bottom: 16px; }
     h1 { margin: 0 0 6px; font-size: 1.45rem; }
     .subtitle { margin: 0 0 22px; color: var(--muted); font-size: 0.95rem; }
-    .badge {
-      display: inline-block;
-      font-size: 0.75rem;
-      font-weight: 600;
-      padding: 3px 10px;
-      border-radius: 999px;
-      background: #fef3c7;
-      color: #92400e;
-      margin-bottom: 16px;
-    }
-    label {
-      display: block;
-      font-weight: 600;
-      font-size: 0.9rem;
-      margin: 16px 0 6px;
-    }
-    input[type="text"],
-    input[type="datetime-local"],
-    select,
-    textarea {
-      width: 100%;
-      padding: 10px 12px;
-      border: 1px solid var(--border);
-      border-radius: 10px;
-      font-size: 0.95rem;
-      font-family: inherit;
-    }
+    label { display: block; font-weight: 600; font-size: 0.9rem; margin: 16px 0 6px; }
+    input[type="text"], input[type="datetime-local"], select, textarea { width: 100%; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; font-size: 0.95rem; font-family: inherit; }
     textarea { min-height: 96px; resize: vertical; }
-    .ai-box {
-      background: #f9fafb;
-      border: 1px solid var(--border);
-      border-radius: 12px;
-      padding: 14px;
-      margin-top: 16px;
-    }
-    .row {
-      display: flex;
-      gap: 10px;
-      align-items: center;
-      margin-top: 10px;
-    }
-    button {
-      border: none;
-      border-radius: 10px;
-      padding: 11px 16px;
-      font-size: 0.95rem;
-      font-weight: 600;
-      cursor: pointer;
-      color: #fff;
-    }
+    .ai-box { background: #f9fafb; border: 1px solid var(--border); border-radius: 12px; padding: 14px; margin-top: 16px; }
+    .row { display: flex; gap: 10px; align-items: center; margin-top: 10px; }
+    button { border: none; border-radius: 10px; padding: 11px 16px; font-size: 0.95rem; font-weight: 600; cursor: pointer; color: #fff; }
     button:disabled { opacity: 0.6; cursor: not-allowed; }
     .btn-ai { background: var(--ai); }
     .btn-ai:hover:not(:disabled) { background: var(--ai-hover); }
-    .btn-submit {
-      width: 100%;
-      margin-top: 22px;
-      background: var(--accent);
-      padding: 13px;
-    }
+    .btn-submit { width: 100%; margin-top: 22px; background: var(--accent); padding: 13px; }
     .btn-submit:hover:not(:disabled) { background: var(--accent-hover); }
-    .status {
-      margin-top: 16px;
-      padding: 12px 14px;
-      border-radius: 10px;
-      font-size: 0.9rem;
-      display: none;
-    }
+    .status { margin-top: 16px; padding: 12px 14px; border-radius: 10px; font-size: 0.9rem; display: none; }
     .status.ok { display: block; background: var(--ok-bg); color: var(--ok-text); }
     .status.err { display: block; background: var(--err-bg); color: var(--err-text); }
   </style>
 </head>
 <body>
+  <nav class="nav">
+    <a href="/" class="active">Upload Video</a>
+    <a href="/videos">Scheduled Videos</a>
+    <a href="/posted">Posted Videos</a>
+  </nav>
+
   <div class="container">
     <h1>Facebook AI Video Scheduler</h1>
-    <p class="subtitle">Upload a video, generate copy with Gemini AI, and schedule it to your Page.</p>
+    <p class="subtitle">Ngarko videon, gjenero titullin dhe përshkrimin në shqip me AI, dhe planifiko postimin.</p>
+    {% if using_ephemeral_db %}
+      <div class="warn-banner">Note: Add <strong>DATABASE_URL</strong> (e.g. Neon Postgres in Vercel Storage) so your scheduled/posted lists persist permanently.</div>
+    {% endif %}
 
     <form id="scheduleForm">
       <label for="video">1. Video File (.mp4 or .mov)</label>
       <input id="video" name="video" type="file" accept="video/mp4,video/quicktime,video/*" required />
 
       <div class="ai-box">
-        <label for="topic" style="margin-top:0;">2. Video Topic / Notes (for AI)</label>
-        <input id="topic" type="text" placeholder="e.g. 60-second espresso dialing guide for beginners" />
+        <label for="topic" style="margin-top:0;">2. Tema / Shënime për AI (gjeneron vetëm në Shqip)</label>
+        <input id="topic" type="text" placeholder="p.sh. Këshilla për pendimin dhe paqen e brendshme" />
         <div class="row">
           <select id="tone" style="max-width: 180px;">
-            <option value="engaging">Engaging</option>
-            <option value="educational">Educational</option>
-            <option value="professional">Professional</option>
-            <option value="playful">Playful</option>
+            <option value="engaging">Tërheqës (Engaging)</option>
+            <option value="educational">Edukativ (Educational)</option>
+            <option value="inspirational">Frymëzues (Inspirational)</option>
+            <option value="professional">Profesional (Professional)</option>
           </select>
-          <button type="button" class="btn-ai" id="aiBtn">Generate Title &amp; Caption</button>
+          <button type="button" class="btn-ai" id="aiBtn">Gjenero në Shqip</button>
         </div>
       </div>
 
-      <label for="title">3. Video Title</label>
-      <input id="title" name="title" type="text" required placeholder="Enter or generate a title" />
+      <label for="title">3. Titulli i Videos (Shqip)</label>
+      <input id="title" name="title" type="text" required placeholder="Titulli i videos" />
 
-      <label for="description">4. Description &amp; Hashtags</label>
-      <textarea id="description" name="description" placeholder="Optional caption and hashtags"></textarea>
+      <label for="description">4. Përshkrimi &amp; Hashtags (Shqip)</label>
+      <textarea id="description" name="description" placeholder="Përshkrimi dhe hashtags"></textarea>
 
-      <label for="scheduled_time">5. Schedule Date &amp; Time (at least 10 min ahead)</label>
+      <label for="scheduled_time">5. Data &amp; Ora e Postimit (të paktën 10 min më vonë)</label>
       <input id="scheduled_time" name="scheduled_time" type="datetime-local" required />
 
-      <button type="submit" class="btn-submit" id="submitBtn">Schedule Video on Facebook</button>
+      <button type="submit" class="btn-submit" id="submitBtn">Planifiko Videon në Facebook</button>
     </form>
 
     <div id="statusBox" class="status"></div>
@@ -153,7 +88,6 @@
     const aiBtn = document.getElementById("aiBtn");
     const submitBtn = document.getElementById("submitBtn");
 
-    // Default schedule input to 1 hour from now (local time)
     const defaultDt = new Date(Date.now() + 60 * 60 * 1000);
     defaultDt.setMinutes(defaultDt.getMinutes() - defaultDt.getTimezoneOffset());
     document.getElementById("scheduled_time").value = defaultDt.toISOString().slice(0, 16);
@@ -167,11 +101,11 @@
       const topic = document.getElementById("topic").value.trim();
       const tone = document.getElementById("tone").value;
       if (!topic) {
-        showStatus("Enter a video topic or notes first.", true);
+        showStatus("Shkruaj temën ose shënimet e videos së pari.", true);
         return;
       }
       aiBtn.disabled = true;
-      aiBtn.textContent = "Generating...";
+      aiBtn.textContent = "Duke gjeneruar...";
       try {
         const res = await fetch("/api/generate-copy", {
           method: "POST",
@@ -182,30 +116,30 @@
         if (!res.ok) throw new Error(data.detail || "Failed to generate copy");
         document.getElementById("title").value = data.title;
         document.getElementById("description").value = data.description;
-        showStatus("AI title and description generated.", false);
+        showStatus(`Titulli dhe përshkrimi u gjeneruan në shqip (${data.model_used}).`, false);
       } catch (err) {
         showStatus(err.message, true);
       } finally {
         aiBtn.disabled = false;
-        aiBtn.textContent = "Generate Title & Caption";
+        aiBtn.textContent = "Gjenero në Shqip";
       }
     });
 
     document.getElementById("scheduleForm").addEventListener("submit", async (e) => {
       e.preventDefault();
       submitBtn.disabled = true;
-      submitBtn.textContent = "Uploading & Scheduling...";
+      submitBtn.textContent = "Duke ngarkuar dhe planifikuar...";
       const formData = new FormData(e.target);
       try {
         const res = await fetch("/api/schedule-video", { method: "POST", body: formData });
         const data = await res.json();
         if (!res.ok) throw new Error(data.detail || "Failed to schedule video");
-        showStatus(`Scheduled! Video ID: ${data.video_id} (${data.scheduled_utc})`, false);
+        showStatus(`U planifikua me sukses! ID: ${data.video_id}. Shikoje te "Scheduled Videos".`, false);
       } catch (err) {
         showStatus(err.message, true);
       } finally {
         submitBtn.disabled = false;
-        submitBtn.textContent = "Schedule Video on Facebook";
+        submitBtn.textContent = "Planifiko Videon në Facebook";
       }
     });
   </script>
