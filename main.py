@@ -1,13 +1,14 @@
 import os
-import shutil
 import sqlite3
-import tempfile
+import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import boto3
 import requests
+from botocore.config import Config
 from dotenv import load_dotenv
-from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 from google import genai
@@ -22,7 +23,7 @@ except ImportError:
 
 load_dotenv()
 
-app = FastAPI(title="Facebook AI Video Scheduler")
+app = FastAPI(title="Pendimi ne Islam — Video Scheduler")
 templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
 
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
@@ -34,7 +35,6 @@ DEFAULT_GEMINI_MODELS = [
     "gemini-4-carbon",
     "gemini-2.5-flash",
 ]
-
 preferred_model = os.getenv("GEMINI_MODEL", "").strip()
 env_models = os.getenv("GEMINI_MODELS", "").strip()
 raw_models = (
@@ -47,6 +47,12 @@ GEMINI_MODELS = list(dict.fromkeys(raw_models))
 FB_PAGE_ID = os.getenv("FB_PAGE_ID", "")
 FB_PAGE_ACCESS_TOKEN = os.getenv("FB_PAGE_ACCESS_TOKEN", "")
 FB_GRAPH_VERSION = os.getenv("FB_GRAPH_VERSION", "v25.0")
+
+R2_ACCOUNT_ID = os.getenv("R2_ACCOUNT_ID", "").strip()
+R2_ACCESS_KEY_ID = os.getenv("R2_ACCESS_KEY_ID", "").strip()
+R2_SECRET_ACCESS_KEY = os.getenv("R2_SECRET_ACCESS_KEY", "").strip()
+R2_BUCKET_NAME = os.getenv("R2_BUCKET_NAME", "").strip()
+
 DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
 IS_VERCEL = bool(os.getenv("VERCEL"))
 SQLITE_PATH = "/tmp/videos.db" if IS_VERCEL else str(Path(__file__).parent / "videos.db")
@@ -59,6 +65,17 @@ def get_db():
     conn = sqlite3.connect(SQLITE_PATH)
     conn.row_factory = sqlite3.Row
     return conn, "sqlite"
+
+
+def get_counts(cur, kind: str, now_ts: int):
+    p = "%s" if kind == "postgres" else "?"
+    cur.execute(f"SELECT COUNT(*) AS cnt FROM videos WHERE scheduled_ts > {p}", (now_ts,))
+    row_sched = cur.fetchone()
+    cur.execute(f"SELECT COUNT(*) AS cnt FROM videos WHERE scheduled_ts <= {p}", (now_ts,))
+    row_post = cur.fetchone()
+    sched_cnt = row_sched["cnt"] if isinstance(row_sched, dict) else row_sched[0]
+    post_cnt = row_post["cnt"] if isinstance(row_post, dict) else row_post[0]
+    return int(sched_cnt), int(post_cnt)
 
 
 def init_db():
@@ -74,12 +91,14 @@ def init_db():
                     title TEXT NOT NULL,
                     description TEXT NOT NULL DEFAULT '',
                     filename TEXT NOT NULL DEFAULT '',
+                    object_key TEXT NOT NULL DEFAULT '',
                     scheduled_ts BIGINT NOT NULL,
                     scheduled_utc TEXT NOT NULL,
                     created_utc TEXT NOT NULL
                 )
                 """
             )
+            cur.execute("ALTER TABLE videos ADD COLUMN IF NOT EXISTS object_key TEXT NOT NULL DEFAULT ''")
         else:
             cur.execute(
                 """
@@ -89,18 +108,39 @@ def init_db():
                     title TEXT NOT NULL,
                     description TEXT NOT NULL DEFAULT '',
                     filename TEXT NOT NULL DEFAULT '',
+                    object_key TEXT NOT NULL DEFAULT '',
                     scheduled_ts INTEGER NOT NULL,
                     scheduled_utc TEXT NOT NULL,
                     created_utc TEXT NOT NULL
                 )
                 """
             )
+            try:
+                cur.execute("ALTER TABLE videos ADD COLUMN object_key TEXT NOT NULL DEFAULT ''")
+            except sqlite3.OperationalError:
+                pass
         conn.commit()
     finally:
         conn.close()
 
 
 init_db()
+
+
+def get_r2_client():
+    if not all([R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET_NAME]):
+        raise HTTPException(
+            status_code=500,
+            detail="Cloudflare R2 is not configured. Add R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, and R2_BUCKET_NAME in Vercel.",
+        )
+    return boto3.client(
+        "s3",
+        endpoint_url=f"https://{R2_ACCOUNT_ID}.r2.cloudflarestorage.com",
+        aws_access_key_id=R2_ACCESS_KEY_ID,
+        aws_secret_access_key=R2_SECRET_ACCESS_KEY,
+        config=Config(signature_version="s3v4"),
+        region_name="auto",
+    )
 
 
 class CopyRequest(BaseModel):
@@ -113,6 +153,19 @@ class GeneratedCopy(BaseModel):
     description: str
 
 
+class PresignRequest(BaseModel):
+    filename: str
+    content_type: str = "video/mp4"
+
+
+class ScheduleRequest(BaseModel):
+    object_key: str
+    filename: str
+    title: str
+    description: str = ""
+    scheduled_time: str
+
+
 class VideoUpdateRequest(BaseModel):
     title: str
     description: str = ""
@@ -121,10 +174,22 @@ class VideoUpdateRequest(BaseModel):
 
 @app.get("/", response_class=HTMLResponse)
 async def home(request: Request):
+    now_ts = int(datetime.now(timezone.utc).timestamp())
+    conn, kind = get_db()
+    try:
+        cur = conn.cursor()
+        sched_cnt, post_cnt = get_counts(cur, kind, now_ts)
+    finally:
+        conn.close()
+
     return templates.TemplateResponse(
         request=request,
         name="index.html",
-        context={"using_ephemeral_db": IS_VERCEL and not DATABASE_URL},
+        context={
+            "scheduled_count": sched_cnt,
+            "posted_count": post_cnt,
+            "r2_ready": all([R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET_NAME]),
+        },
     )
 
 
@@ -134,12 +199,13 @@ async def scheduled_videos_page(request: Request):
     conn, kind = get_db()
     try:
         cur = conn.cursor()
-        placeholder = "%s" if kind == "postgres" else "?"
+        p = "%s" if kind == "postgres" else "?"
         cur.execute(
-            f"SELECT * FROM videos WHERE scheduled_ts > {placeholder} ORDER BY scheduled_ts ASC",
+            f"SELECT * FROM videos WHERE scheduled_ts > {p} ORDER BY scheduled_ts ASC",
             (now_ts,),
         )
         rows = [dict(r) for r in cur.fetchall()]
+        sched_cnt, post_cnt = get_counts(cur, kind, now_ts)
     finally:
         conn.close()
 
@@ -148,7 +214,8 @@ async def scheduled_videos_page(request: Request):
         name="videos.html",
         context={
             "videos": rows,
-            "using_ephemeral_db": IS_VERCEL and not DATABASE_URL,
+            "scheduled_count": sched_cnt,
+            "posted_count": post_cnt,
         },
     )
 
@@ -156,18 +223,19 @@ async def scheduled_videos_page(request: Request):
 @app.get("/posted", response_class=HTMLResponse)
 async def posted_videos_page(request: Request):
     now_ts = int(datetime.now(timezone.utc).timestamp())
-    cutoff_ts = now_ts - (15 * 24 * 60 * 60)  # 15 days ago
+    cutoff_ts = now_ts - (15 * 24 * 60 * 60)
     conn, kind = get_db()
     try:
         cur = conn.cursor()
-        placeholder = "%s" if kind == "postgres" else "?"
-        cur.execute(f"DELETE FROM videos WHERE scheduled_ts <= {placeholder}", (cutoff_ts,))
+        p = "%s" if kind == "postgres" else "?"
+        cur.execute(f"DELETE FROM videos WHERE scheduled_ts <= {p}", (cutoff_ts,))
         conn.commit()
         cur.execute(
-            f"SELECT * FROM videos WHERE scheduled_ts <= {placeholder} ORDER BY scheduled_ts DESC",
+            f"SELECT * FROM videos WHERE scheduled_ts <= {p} ORDER BY scheduled_ts DESC",
             (now_ts,),
         )
         rows = [dict(r) for r in cur.fetchall()]
+        sched_cnt, post_cnt = get_counts(cur, kind, now_ts)
     finally:
         conn.close()
 
@@ -177,16 +245,17 @@ async def posted_videos_page(request: Request):
         context={
             "videos": rows,
             "fb_page_id": FB_PAGE_ID,
-            "using_ephemeral_db": IS_VERCEL and not DATABASE_URL,
+            "scheduled_count": sched_cnt,
+            "posted_count": post_cnt,
         },
     )
+
 
 @app.post("/api/generate-copy")
 async def generate_copy(payload: CopyRequest):
     topic = payload.topic.strip()
     if not topic:
-        raise HTTPException(status_code=400, detail="Please enter a video topic or notes first.")
-
+        raise HTTPException(status_code=400, detail="Shkruaj temën ose shënimet e videos së pari.")
     if not GEMINI_API_KEY:
         raise HTTPException(status_code=500, detail="GEMINI_API_KEY is not configured.")
 
@@ -222,109 +291,102 @@ async def generate_copy(payload: CopyRequest):
             errors.append(f"{model_name}: {exc}")
             continue
 
-    raise HTTPException(
-        status_code=502,
-        detail=f"All Gemini models failed: {' | '.join(errors)}",
+    raise HTTPException(status_code=502, detail=f"All Gemini models failed: {' | '.join(errors)}")
+
+
+@app.post("/api/r2-presign")
+async def create_r2_presigned_url(payload: PresignRequest):
+    s3 = get_r2_client()
+    suffix = Path(payload.filename).suffix or ".mp4"
+    object_key = f"videos/{uuid.uuid4().hex}{suffix}"
+    content_type = payload.content_type or "video/mp4"
+
+    upload_url = s3.generate_presigned_url(
+        "put_object",
+        Params={"Bucket": R2_BUCKET_NAME, "Key": object_key, "ContentType": content_type},
+        ExpiresIn=3600,
     )
+    return {"upload_url": upload_url, "object_key": object_key, "content_type": content_type}
 
 
 @app.post("/api/schedule-video")
-async def schedule_video(
-    video: UploadFile = File(...),
-    title: str = Form(...),
-    description: str = Form(""),
-    scheduled_time: str = Form(...),
-):
-    if not video.filename:
-        raise HTTPException(status_code=400, detail="Please select a video file.")
-
+async def schedule_video(payload: ScheduleRequest):
     if not (FB_PAGE_ID and FB_PAGE_ACCESS_TOKEN):
-        raise HTTPException(
-            status_code=500,
-            detail="FB_PAGE_ID and FB_PAGE_ACCESS_TOKEN must be configured.",
-        )
+        raise HTTPException(status_code=500, detail="FB_PAGE_ID and FB_PAGE_ACCESS_TOKEN must be configured.")
 
     try:
-        dt = datetime.fromisoformat(scheduled_time)
+        dt = datetime.fromisoformat(payload.scheduled_time)
         if dt.tzinfo is None:
             dt = dt.astimezone()
         dt_utc = dt.astimezone(timezone.utc)
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail="Invalid date/time format.") from exc
+        raise HTTPException(status_code=400, detail="Formati i datës/orës është i pasaktë.") from exc
 
     now_utc = datetime.now(timezone.utc)
     if dt_utc < now_utc + timedelta(minutes=10):
         raise HTTPException(
             status_code=400,
-            detail="Facebook requires scheduled_publish_time to be at least 10 minutes in the future.",
+            detail="Facebook kërkon që koha e postimit të jetë të paktën 10 minuta në të ardhmen.",
         )
 
+    s3 = get_r2_client()
+    file_url = s3.generate_presigned_url(
+        "get_object",
+        Params={"Bucket": R2_BUCKET_NAME, "Key": payload.object_key},
+        ExpiresIn=3600,
+    )
+
     scheduled_ts = int(dt_utc.timestamp())
-    suffix = Path(video.filename).suffix or ".mp4"
-    tmp_path = None
+    url = f"https://graph-video.facebook.com/{FB_GRAPH_VERSION}/{FB_PAGE_ID}/videos"
+    fb_res = requests.post(
+        url,
+        data={
+            "file_url": file_url,
+            "title": payload.title,
+            "description": payload.description,
+            "published": "false",
+            "scheduled_publish_time": scheduled_ts,
+            "access_token": FB_PAGE_ACCESS_TOKEN,
+        },
+        timeout=120,
+    )
+
+    if not fb_res.ok:
+        raise HTTPException(status_code=fb_res.status_code, detail=f"Meta Graph API error: {fb_res.text}")
+
+    data = fb_res.json()
+    fb_video_id = str(data.get("id", ""))
+
+    conn, kind = get_db()
     try:
-        with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
-            shutil.copyfileobj(video.file, tmp)
-            tmp_path = tmp.name
-
-        url = f"https://graph-video.facebook.com/{FB_GRAPH_VERSION}/{FB_PAGE_ID}/videos"
-        with open(tmp_path, "rb") as f:
-            fb_res = requests.post(
-                url,
-                data={
-                    "title": title,
-                    "description": description,
-                    "published": "false",
-                    "scheduled_publish_time": scheduled_ts,
-                    "access_token": FB_PAGE_ACCESS_TOKEN,
-                },
-                files={"source": (video.filename, f, video.content_type or "video/mp4")},
-                timeout=300,
-            )
-
-        if not fb_res.ok:
-            raise HTTPException(
-                status_code=fb_res.status_code,
-                detail=f"Meta Graph API error: {fb_res.text}",
-            )
-
-        data = fb_res.json()
-        fb_video_id = str(data.get("id", ""))
-        created_utc = now_utc.isoformat()
-
-        conn, kind = get_db()
-        try:
-            cur = conn.cursor()
-            p = "%s" if kind == "postgres" else "?"
-            cur.execute(
-                f"""
-                INSERT INTO videos (fb_video_id, title, description, filename, scheduled_ts, scheduled_utc, created_utc)
-                VALUES ({p}, {p}, {p}, {p}, {p}, {p}, {p})
-                """,
-                (
-                    fb_video_id,
-                    title,
-                    description,
-                    video.filename,
-                    scheduled_ts,
-                    dt_utc.isoformat(),
-                    created_utc,
-                ),
-            )
-            conn.commit()
-        finally:
-            conn.close()
-
-        return {
-            "status": "scheduled",
-            "video_id": fb_video_id,
-            "title": title,
-            "scheduled_unix": scheduled_ts,
-            "scheduled_utc": dt_utc.isoformat(),
-        }
+        cur = conn.cursor()
+        p = "%s" if kind == "postgres" else "?"
+        cur.execute(
+            f"""
+            INSERT INTO videos (fb_video_id, title, description, filename, object_key, scheduled_ts, scheduled_utc, created_utc)
+            VALUES ({p}, {p}, {p}, {p}, {p}, {p}, {p}, {p})
+            """,
+            (
+                fb_video_id,
+                payload.title,
+                payload.description,
+                payload.filename,
+                payload.object_key,
+                scheduled_ts,
+                dt_utc.isoformat(),
+                now_utc.isoformat(),
+            ),
+        )
+        conn.commit()
     finally:
-        if tmp_path and os.path.exists(tmp_path):
-            os.remove(tmp_path)
+        conn.close()
+
+    return {
+        "status": "scheduled",
+        "video_id": fb_video_id,
+        "title": payload.title,
+        "scheduled_utc": dt_utc.isoformat(),
+    }
 
 
 @app.put("/api/videos/{video_id}")
@@ -336,12 +398,12 @@ async def update_scheduled_video(video_id: int, payload: VideoUpdateRequest):
         cur.execute(f"SELECT * FROM videos WHERE id = {p}", (video_id,))
         row = cur.fetchone()
         if not row:
-            raise HTTPException(status_code=404, detail="Video not found.")
+            raise HTTPException(status_code=404, detail="Videoja nuk u gjet.")
         video_row = dict(row)
 
         now_utc = datetime.now(timezone.utc)
         if video_row["scheduled_ts"] <= int(now_utc.timestamp()):
-            raise HTTPException(status_code=400, detail="Posted videos cannot be edited.")
+            raise HTTPException(status_code=400, detail="Videot e postuara nuk mund të editohen.")
 
         try:
             dt = datetime.fromisoformat(payload.scheduled_time)
@@ -349,12 +411,12 @@ async def update_scheduled_video(video_id: int, payload: VideoUpdateRequest):
                 dt = dt.astimezone()
             dt_utc = dt.astimezone(timezone.utc)
         except ValueError as exc:
-            raise HTTPException(status_code=400, detail="Invalid date/time format.") from exc
+            raise HTTPException(status_code=400, detail="Formati i datës/orës është i pasaktë.") from exc
 
         if dt_utc < now_utc + timedelta(minutes=10):
             raise HTTPException(
                 status_code=400,
-                detail="Scheduled time must be at least 10 minutes in the future.",
+                detail="Koha e planifikuar duhet të jetë të paktën 10 minuta në të ardhmen.",
             )
 
         new_ts = int(dt_utc.timestamp())
@@ -372,18 +434,14 @@ async def update_scheduled_video(video_id: int, payload: VideoUpdateRequest):
                 timeout=30,
             )
             if not fb_res.ok:
-                fb_note = f" (Saved locally; Meta Graph API returned: {fb_res.text})"
+                fb_note = " (U ruajt lokalisht; Meta nuk lejoi ndryshimin në API)"
 
         cur.execute(
-            f"""
-            UPDATE videos
-            SET title = {p}, description = {p}, scheduled_ts = {p}, scheduled_utc = {p}
-            WHERE id = {p}
-            """,
+            f"UPDATE videos SET title = {p}, description = {p}, scheduled_ts = {p}, scheduled_utc = {p} WHERE id = {p}",
             (payload.title, payload.description, new_ts, dt_utc.isoformat(), video_id),
         )
         conn.commit()
-        return {"status": "updated", "message": f"Updated successfully{fb_note}"}
+        return {"status": "updated", "message": f"U përditësua me sukses!{fb_note}"}
     finally:
         conn.close()
 
@@ -397,12 +455,12 @@ async def delete_scheduled_video(video_id: int):
         cur.execute(f"SELECT * FROM videos WHERE id = {p}", (video_id,))
         row = cur.fetchone()
         if not row:
-            raise HTTPException(status_code=404, detail="Video not found.")
+            raise HTTPException(status_code=404, detail="Videoja nuk u gjet.")
         video_row = dict(row)
 
         now_ts = int(datetime.now(timezone.utc).timestamp())
         if video_row["scheduled_ts"] <= now_ts:
-            raise HTTPException(status_code=400, detail="Posted videos cannot be deleted here.")
+            raise HTTPException(status_code=400, detail="Videot e postuara nuk mund të fshihen këtu.")
 
         fb_note = ""
         if FB_PAGE_ACCESS_TOKEN and video_row["fb_video_id"]:
@@ -413,10 +471,10 @@ async def delete_scheduled_video(video_id: int):
                 timeout=30,
             )
             if not fb_res.ok:
-                fb_note = " (Removed from queue; if it still appears in Meta Business Suite, cancel it there too.)"
+                fb_note = " (U fshi nga lista; nëse shfaqet te Meta Business Suite, anuloje edhe atje)"
 
         cur.execute(f"DELETE FROM videos WHERE id = {p}", (video_id,))
         conn.commit()
-        return {"status": "deleted", "message": f"Deleted from scheduled queue{fb_note}"}
+        return {"status": "deleted", "message": f"Videoja u fshi!{fb_note}"}
     finally:
         conn.close()

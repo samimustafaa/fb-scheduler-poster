@@ -3,69 +3,72 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Posted Videos — Facebook AI Video Scheduler</title>
+  <title>Të Postuara — Pendimi ne Islam</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <style>
-    :root {
-      --bg: #f6f8fb; --card: #ffffff; --text: #111827; --muted: #6b7280;
-      --border: #e5e7eb; --accent: #1877f2;
-    }
-    * { box-sizing: border-box; }
-    body { margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background: var(--bg); color: var(--text); padding: 24px 16px 48px; }
-    .nav { max-width: 760px; margin: 0 auto 20px; display: flex; gap: 10px; flex-wrap: wrap; }
-    .nav a { text-decoration: none; color: var(--text); background: var(--card); border: 1px solid var(--border); padding: 9px 16px; border-radius: 10px; font-weight: 600; font-size: 0.9rem; }
-    .nav a.active { background: var(--accent); color: #fff; border-color: var(--accent); }
-    .container { max-width: 760px; margin: 0 auto; background: var(--card); border: 1px solid var(--border); border-radius: 16px; padding: 28px; box-shadow: 0 8px 24px rgba(17, 24, 39, 0.05); }
-    .warn-banner { background: #fef3c7; color: #92400e; padding: 10px 14px; border-radius: 10px; font-size: 0.85rem; margin-bottom: 16px; }
-    h1 { margin: 0 0 6px; font-size: 1.45rem; }
-    .subtitle { margin: 0 0 22px; color: var(--muted); font-size: 0.95rem; }
-    .video-card { border: 1px solid var(--border); border-radius: 12px; padding: 16px; margin-bottom: 14px; background: #fafafa; }
-    .video-title { font-weight: 700; font-size: 1.05rem; margin-bottom: 6px; }
-    .video-desc { color: #374151; font-size: 0.92rem; white-space: pre-wrap; margin-bottom: 10px; }
-    .meta { font-size: 0.82rem; color: var(--muted); }
-    .badge-posted { display: inline-block; background: #ecfdf5; color: #065f46; font-size: 0.75rem; font-weight: 700; padding: 2px 8px; border-radius: 999px; margin-bottom: 8px; }
-    .empty { color: var(--muted); padding: 24px 0; text-align: center; }
+    body { font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
   </style>
 </head>
-<body>
-  <nav class="nav">
-    <a href="/">Upload Video</a>
-    <a href="/videos">Scheduled Videos</a>
-    <a href="/posted" class="active">Posted Videos</a>
-  </nav>
-
-  <div class="container">
-    <h1>Posted Videos</h1>
-    <p class="subtitle">Videot që tashmë janë publikuar në Facebook Page.</p>
-    {% if using_ephemeral_db %}
-      <div class="warn-banner">Note: Add <strong>DATABASE_URL</strong> (e.g. Neon Postgres in Vercel Storage) so your posted history persists permanently.</div>
-    {% endif %}
+<body class="min-h-screen bg-slate-50 text-slate-900">
+  <div class="mx-auto max-w-5xl px-4 py-6">
+    <header class="mb-6 flex flex-wrap items-center justify-between gap-4">
+      <div>
+        <h1 class="text-xl font-extrabold tracking-tight">Të Postuara (/posted)</h1>
+        <p class="text-xs text-slate-500">Videot e publikuara qëndrojnë këtu për 15 ditë dhe pastaj hiqen automatikisht</p>
+      </div>
+      <nav class="flex flex-wrap items-center gap-2">
+        <a href="/" class="rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-100">Ngarko Video</a>
+        <a href="/videos" class="rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-100">
+          Të Planifikuara <span class="ml-1 rounded-full bg-slate-100 px-2 py-0.5 text-xs">{{ scheduled_count }}</span>
+        </a>
+        <a href="/posted" class="rounded-xl bg-blue-600 px-4 py-2 text-sm font-semibold text-white shadow-sm">
+          Të Postuara <span class="ml-1 rounded-full bg-white/20 px-2 py-0.5 text-xs">{{ posted_count }}</span>
+        </a>
+      </nav>
+    </header>
 
     {% if videos %}
-      {% for v in videos %}
-        <div class="video-card">
-          <div class="badge-posted">Posted</div>
-          <div class="video-title">{{ v.title }}</div>
-          <div class="video-desc">{{ v.description }}</div>
-          <div class="meta">
-            File: {{ v.filename }} &middot;
-            Posted: <span class="local-time" data-utc="{{ v.scheduled_utc }}">{{ v.scheduled_utc }}</span> &middot;
-            {% if fb_page_id and v.fb_video_id %}
-              <a href="https://www.facebook.com/{{ fb_page_id }}/videos/{{ v.fb_video_id }}" target="_blank">View on Facebook</a>
-            {% else %}
-              FB ID: {{ v.fb_video_id }}
-            {% endif %}
+      <div class="space-y-4">
+        {% for v in videos %}
+          <div class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+            <div class="flex flex-wrap items-start gap-4">
+              <div class="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-emerald-500 to-teal-600 text-white shadow-sm">
+                <svg class="h-7 w-7" fill="currentColor" viewBox="0 0 24 24">
+                  <path d="M8 5v14l11-7z"/>
+                </svg>
+              </div>
+
+              <div class="min-w-0 flex-1">
+                <div class="flex flex-wrap items-center gap-2">
+                  <span class="rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700">Posted</span>
+                  <span class="text-xs text-slate-500">Postuar: <strong class="local-time" data-utc="{{ v.scheduled_utc }}">{{ v.scheduled_utc }}</strong></span>
+                </div>
+                <h2 class="mt-1.5 text-base font-bold text-slate-900">{{ v.title }}</h2>
+                <p class="mt-1 whitespace-pre-line text-sm text-slate-600">{{ v.description }}</p>
+                <div class="mt-2.5 text-xs text-slate-500">
+                  File: {{ v.filename }} &middot;
+                  {% if fb_page_id and v.fb_video_id %}
+                    <a href="https://www.facebook.com/{{ fb_page_id }}/videos/{{ v.fb_video_id }}" target="_blank" class="font-semibold text-blue-600 hover:underline">Shikoje në Facebook</a>
+                  {% else %}
+                    FB ID: {{ v.fb_video_id }}
+                  {% endif %}
+                </div>
+              </div>
+            </div>
           </div>
-        </div>
-      {% endfor %}
+        {% endfor %}
+      </div>
     {% else %}
-      <div class="empty">Ende nuk ka video të postuara.</div>
+      <div class="rounded-2xl border border-slate-200 bg-white p-12 text-center shadow-sm">
+        <p class="text-sm text-slate-500">Ende nuk ka video të postuara.</p>
+      </div>
     {% endif %}
   </div>
 
   <script>
     document.querySelectorAll(".local-time").forEach((el) => {
       const d = new Date(el.dataset.utc);
-      if (!isNaN(d)) el.textContent = d.toLocaleString();
+      if (!isNaN(d)) el.textContent = d.toLocaleString("sq-AL", { dateStyle: "medium", timeStyle: "short" });
     });
   </script>
 </body>
