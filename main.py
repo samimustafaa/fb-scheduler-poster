@@ -156,10 +156,13 @@ async def scheduled_videos_page(request: Request):
 @app.get("/posted", response_class=HTMLResponse)
 async def posted_videos_page(request: Request):
     now_ts = int(datetime.now(timezone.utc).timestamp())
+    cutoff_ts = now_ts - (15 * 24 * 60 * 60)  # 15 days ago
     conn, kind = get_db()
     try:
         cur = conn.cursor()
         placeholder = "%s" if kind == "postgres" else "?"
+        cur.execute(f"DELETE FROM videos WHERE scheduled_ts <= {placeholder}", (cutoff_ts,))
+        conn.commit()
         cur.execute(
             f"SELECT * FROM videos WHERE scheduled_ts <= {placeholder} ORDER BY scheduled_ts DESC",
             (now_ts,),
@@ -177,7 +180,6 @@ async def posted_videos_page(request: Request):
             "using_ephemeral_db": IS_VERCEL and not DATABASE_URL,
         },
     )
-
 
 @app.post("/api/generate-copy")
 async def generate_copy(payload: CopyRequest):
