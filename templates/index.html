@@ -80,9 +80,33 @@
             <textarea id="description" rows="3" placeholder="Përshkrimi dhe hashtags..." class="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm outline-none focus:border-blue-500"></textarea>
           </div>
 
-          <div class="mt-4">
-            <label for="scheduledTime" class="block text-sm font-semibold">5. Data &amp; Ora e Postimit (min. 10 min më vonë)</label>
-            <input id="scheduledTime" type="datetime-local" required class="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm outline-none focus:border-blue-500" />
+          <!-- Redesigned Calendar & Time Card -->
+          <div class="mt-4 rounded-2xl border border-blue-200 bg-gradient-to-br from-blue-50/70 to-indigo-50/50 p-4">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <label class="text-sm font-bold text-slate-900">5. Data &amp; Ora e Postimit</label>
+              <span id="niceScheduleBadge" class="rounded-full border border-blue-200 bg-white px-3 py-1 text-xs font-semibold text-blue-700 shadow-sm">—</span>
+            </div>
+            <p class="mt-0.5 text-xs text-slate-500">Zgjedh shpejt ose vendos datën dhe orën (min. 10 min më vonë)</p>
+
+            <div class="mt-3 flex flex-wrap gap-1.5">
+              <button type="button" onclick="setQuickOffset(15)" class="rounded-lg border border-blue-200 bg-white px-2.5 py-1 text-xs font-semibold text-blue-700 hover:bg-blue-600 hover:text-white">+15 min</button>
+              <button type="button" onclick="setQuickOffset(60)" class="rounded-lg border border-blue-200 bg-white px-2.5 py-1 text-xs font-semibold text-blue-700 hover:bg-blue-600 hover:text-white">+1 orë</button>
+              <button type="button" onclick="setQuickOffset(180)" class="rounded-lg border border-blue-200 bg-white px-2.5 py-1 text-xs font-semibold text-blue-700 hover:bg-blue-600 hover:text-white">+3 orë</button>
+              <button type="button" onclick="setTomorrowAt(12, 0)" class="rounded-lg border border-indigo-200 bg-white px-2.5 py-1 text-xs font-semibold text-indigo-700 hover:bg-indigo-600 hover:text-white">Nesër 12:00</button>
+              <button type="button" onclick="setTomorrowAt(19, 0)" class="rounded-lg border border-indigo-200 bg-white px-2.5 py-1 text-xs font-semibold text-indigo-700 hover:bg-indigo-600 hover:text-white">Nesër 19:00</button>
+            </div>
+
+            <div class="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div class="rounded-xl border border-slate-200 bg-white p-2.5 shadow-sm">
+                <label for="schedDate" class="block text-[11px] font-bold uppercase tracking-wide text-slate-400">Data</label>
+                <input id="schedDate" type="date" required class="mt-1 w-full text-sm font-semibold text-slate-800 outline-none" />
+              </div>
+              <div class="rounded-xl border border-slate-200 bg-white p-2.5 shadow-sm">
+                <label for="schedClock" class="block text-[11px] font-bold uppercase tracking-wide text-slate-400">Ora</label>
+                <input id="schedClock" type="time" required class="mt-1 w-full text-sm font-semibold text-slate-800 outline-none" />
+              </div>
+            </div>
+            <input id="scheduledTime" type="hidden" />
           </div>
 
           <div class="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-4">
@@ -158,6 +182,8 @@
     const videoInput = document.getElementById("videoInput");
     const titleInput = document.getElementById("title");
     const descInput = document.getElementById("description");
+    const schedDate = document.getElementById("schedDate");
+    const schedClock = document.getElementById("schedClock");
     const timeInput = document.getElementById("scheduledTime");
     const aiBtn = document.getElementById("aiBtn");
     const submitBtn = document.getElementById("submitBtn");
@@ -166,10 +192,36 @@
     const progressPct = document.getElementById("progressPct");
     const progressLabel = document.getElementById("progressLabel");
 
-    const defaultDt = new Date(Date.now() + 3600 * 1000);
-    defaultDt.setMinutes(defaultDt.getMinutes() - defaultDt.getTimezoneOffset());
-    timeInput.value = defaultDt.toISOString().slice(0, 16);
-    updatePreview();
+    function applyDateObj(d) {
+      const pad = (n) => String(n).padStart(2, "0");
+      const dateStr = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+      const timeStr = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+      schedDate.value = dateStr;
+      schedClock.value = timeStr;
+      syncDateTime();
+    }
+
+    function syncDateTime() {
+      if (schedDate.value && schedClock.value) {
+        timeInput.value = `${schedDate.value}T${schedClock.value}`;
+      }
+      updatePreview();
+    }
+
+    function setQuickOffset(mins) {
+      applyDateObj(new Date(Date.now() + mins * 60 * 1000));
+    }
+
+    function setTomorrowAt(hour, minute) {
+      const d = new Date();
+      d.setDate(d.getDate() + 1);
+      d.setHours(hour, minute, 0, 0);
+      applyDateObj(d);
+    }
+
+    setQuickOffset(60);
+    schedDate.addEventListener("change", syncDateTime);
+    schedClock.addEventListener("change", syncDateTime);
 
     function showToast(msg, isError) {
       toast.textContent = msg;
@@ -183,12 +235,13 @@
       document.getElementById("previewTitle").textContent = titleInput.value.trim() || "Titulli do të shfaqet këtu...";
       document.getElementById("previewDesc").textContent = descInput.value.trim() || "Përshkrimi dhe hashtags do të shfaqen këtu...";
       const d = new Date(timeInput.value);
-      document.getElementById("previewTime").textContent = "Planifikuar: " + (isNaN(d) ? "—" : d.toLocaleString("sq-AL", { dateStyle: "medium", timeStyle: "short" }));
+      const formatted = isNaN(d) ? "—" : d.toLocaleString("sq-AL", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+      document.getElementById("previewTime").textContent = "Planifikuar: " + formatted;
+      document.getElementById("niceScheduleBadge").textContent = formatted;
     }
 
     titleInput.addEventListener("input", updatePreview);
     descInput.addEventListener("input", updatePreview);
-    timeInput.addEventListener("change", updatePreview);
 
     const toggleBtn = document.getElementById("toggleAllGroups");
     if (toggleBtn) {

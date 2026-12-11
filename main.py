@@ -30,7 +30,7 @@ templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
 
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 DEFAULT_GEMINI_MODELS = [
-   "gemini-3.5-flash-lite",
+    "gemini-3.5-flash-lite",
     "gemini-3.8-flash",
     "gemini-3.6-flash",
     "gemini-4-neon",
@@ -100,6 +100,7 @@ def init_db():
                     filename TEXT NOT NULL DEFAULT '',
                     object_key TEXT NOT NULL DEFAULT '',
                     target_groups TEXT NOT NULL DEFAULT '[]',
+                    shared_groups TEXT NOT NULL DEFAULT '[]',
                     scheduled_ts BIGINT NOT NULL,
                     scheduled_utc TEXT NOT NULL,
                     created_utc TEXT NOT NULL
@@ -108,6 +109,7 @@ def init_db():
             )
             cur.execute("ALTER TABLE videos ADD COLUMN IF NOT EXISTS object_key TEXT NOT NULL DEFAULT ''")
             cur.execute("ALTER TABLE videos ADD COLUMN IF NOT EXISTS target_groups TEXT NOT NULL DEFAULT '[]'")
+            cur.execute("ALTER TABLE videos ADD COLUMN IF NOT EXISTS shared_groups TEXT NOT NULL DEFAULT '[]'")
             cur.execute(
                 """
                 CREATE TABLE IF NOT EXISTS fb_groups (
@@ -129,6 +131,7 @@ def init_db():
                     filename TEXT NOT NULL DEFAULT '',
                     object_key TEXT NOT NULL DEFAULT '',
                     target_groups TEXT NOT NULL DEFAULT '[]',
+                    shared_groups TEXT NOT NULL DEFAULT '[]',
                     scheduled_ts INTEGER NOT NULL,
                     scheduled_utc TEXT NOT NULL,
                     created_utc TEXT NOT NULL
@@ -138,6 +141,7 @@ def init_db():
             for col_sql in [
                 "ALTER TABLE videos ADD COLUMN object_key TEXT NOT NULL DEFAULT ''",
                 "ALTER TABLE videos ADD COLUMN target_groups TEXT NOT NULL DEFAULT '[]'",
+                "ALTER TABLE videos ADD COLUMN shared_groups TEXT NOT NULL DEFAULT '[]'",
             ]:
                 try:
                     cur.execute(col_sql)
@@ -177,6 +181,37 @@ def get_r2_client():
     )
 
 
+def enrich_videos(rows):
+    s3 = None
+    if all([R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET_NAME]):
+        s3 = get_r2_client()
+
+    result = []
+    for r in rows:
+        item = dict(r)
+        try:
+            item["selected_group_ids"] = json.loads(item.get("target_groups") or "[]")
+        except Exception:
+            item["selected_group_ids"] = []
+        try:
+            item["shared_group_ids"] = json.loads(item.get("shared_groups") or "[]")
+        except Exception:
+            item["shared_group_ids"] = []
+
+        item["video_url"] = ""
+        if s3 and item.get("object_key"):
+            try:
+                item["video_url"] = s3.generate_presigned_url(
+                    "get_object",
+                    Params={"Bucket": R2_BUCKET_NAME, "Key": item["object_key"]},
+                    ExpiresIn=3600,
+                )
+            except Exception:
+                item["video_url"] = ""
+        result.append(item)
+    return result
+
+
 class CopyRequest(BaseModel):
     topic: str
     tone: str = "engaging"
@@ -205,6 +240,10 @@ class VideoUpdateRequest(BaseModel):
     title: str
     description: str = ""
     scheduled_time: str
+
+
+class GroupIdsRequest(BaseModel):
+    group_ids: List[int] = []
 
 
 class GroupRequest(BaseModel):
@@ -250,7 +289,8 @@ async def scheduled_videos_page(request: Request):
             f"SELECT * FROM videos WHERE scheduled_ts > {p} ORDER BY scheduled_ts ASC",
             (now_ts,),
         )
-        rows = [dict(r) for r in cur.fetchall()]
+        rows = enrich_videos(cur.fetchall())
+        groups = get_all_groups(cur)
         sched_cnt, post_cnt = get_counts(cur, kind, now_ts)
     finally:
         conn.close()
@@ -260,6 +300,7 @@ async def scheduled_videos_page(request: Request):
         name="videos.html",
         context={
             "videos": rows,
+            "groups": groups,
             "scheduled_count": sched_cnt,
             "posted_count": post_cnt,
         },
@@ -280,14 +321,7 @@ async def posted_videos_page(request: Request):
             f"SELECT * FROM videos WHERE scheduled_ts <= {p} ORDER BY scheduled_ts DESC",
             (now_ts,),
         )
-        rows = []
-        for r in cur.fetchall():
-            item = dict(r)
-            try:
-                item["selected_group_ids"] = json.loads(item.get("target_groups") or "[]")
-            except Exception:
-                item["selected_group_ids"] = []
-            rows.append(item)
+        rows = enrich_videos(cur.fetchall())
         groups = get_all_groups(cur)
         sched_cnt, post_cnt = get_counts(cur, kind, now_ts)
     finally:
@@ -547,8 +581,8 @@ async def schedule_video(payload: ScheduleRequest):
         p = "%s" if kind == "postgres" else "?"
         cur.execute(
             f"""
-            INSERT INTO videos (fb_video_id, title, description, filename, object_key, target_groups, scheduled_ts, scheduled_utc, created_utc)
-            VALUES ({p}, {p}, {p}, {p}, {p}, {p}, {p}, {p}, {p})
+            INSERT INTO videos (fb_video_id, title, description, filename, object_key, target_groups, shared_groups, scheduled_ts, scheduled_utc, created_utc)
+            VALUES ({p}, {p}, {p}, {p}, {p}, {p}, {p}, {p}, {p}, {p})
             """,
             (
                 fb_video_id,
@@ -557,6 +591,7 @@ async def schedule_video(payload: ScheduleRequest):
                 payload.filename,
                 payload.object_key,
                 target_groups_json,
+                "[]",
                 scheduled_ts,
                 dt_utc.isoformat(),
                 now_utc.isoformat(),
@@ -572,6 +607,48 @@ async def schedule_video(payload: ScheduleRequest):
         "title": payload.title,
         "scheduled_utc": dt_utc.isoformat(),
     }
+
+
+@app.put("/api/videos/{video_id}/groups")
+async def update_video_groups(video_id: int, payload: GroupIdsRequest):
+    conn, kind = get_db()
+    try:
+        cur = conn.cursor()
+        p = "%s" if kind == "postgres" else "?"
+        cur.execute(
+            f"UPDATE videos SET target_groups = {p} WHERE id = {p}",
+            (json.dumps(payload.group_ids), video_id),
+        )
+        conn.commit()
+        return {"status": "updated", "count": len(payload.group_ids)}
+    finally:
+        conn.close()
+
+
+@app.post("/api/videos/{video_id}/mark-shared")
+async def mark_video_shared(video_id: int, payload: GroupIdsRequest):
+    conn, kind = get_db()
+    try:
+        cur = conn.cursor()
+        p = "%s" if kind == "postgres" else "?"
+        cur.execute(f"SELECT shared_groups FROM videos WHERE id = {p}", (video_id,))
+        row = cur.fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Videoja nuk u gjet.")
+        raw = row["shared_groups"] if isinstance(row, dict) else row[0]
+        try:
+            existing = json.loads(raw or "[]")
+        except Exception:
+            existing = []
+        merged = list(dict.fromkeys(existing + payload.group_ids))
+        cur.execute(
+            f"UPDATE videos SET shared_groups = {p} WHERE id = {p}",
+            (json.dumps(merged), video_id),
+        )
+        conn.commit()
+        return {"status": "updated", "shared_group_ids": merged}
+    finally:
+        conn.close()
 
 
 @app.put("/api/videos/{video_id}")
