@@ -361,6 +361,58 @@ async def delete_group(group_id: int):
 
     return {"status": "deleted"}
 
+    class BulkGroupRequest(BaseModel):
+    lines: str
+
+
+@app.post("/api/groups/bulk")
+async def bulk_add_groups(payload: BulkGroupRequest):
+    raw_lines = [line.strip() for line in payload.lines.splitlines() if line.strip()]
+    if not raw_lines:
+        raise HTTPException(status_code=400, detail="Ngjit të paktën një link grupi.")
+
+    now_utc = datetime.now(timezone.utc).isoformat()
+    conn, kind = get_db()
+    added = 0
+    try:
+        cur = conn.cursor()
+        p = "%s" if kind == "postgres" else "?"
+        cur.execute("SELECT url FROM fb_groups")
+        existing_urls = {
+            (r["url"] if isinstance(r, dict) else r[0]).strip().rstrip("/")
+            for r in cur.fetchall()
+        }
+
+        for line in raw_lines:
+            if "|" in line:
+                parts = line.split("|", 1)
+                name, url = parts[0].strip(), parts[1].strip()
+            else:
+                url = line.strip()
+                slug = url.rstrip("/").split("/")[-1].split("?")[0]
+                name = slug.replace("-", " ").replace("_", " ").title() if slug and not slug.isdigit() else f"Grup {slug}"
+
+            if "facebook.com" not in url.lower():
+                continue
+            clean_url = url.rstrip("/")
+            if clean_url in existing_urls:
+                continue
+
+            cur.execute(
+                f"INSERT INTO fb_groups (name, url, created_utc) VALUES ({p}, {p}, {p})",
+                (name or "Facebook Group", url, now_utc),
+            )
+            existing_urls.add(clean_url)
+            added += 1
+
+        conn.commit()
+    finally:
+        conn.close()
+
+    if added == 0:
+        raise HTTPException(status_code=400, detail="Nuk u shtua asnjë grup i ri (kontrollo linqet e facebook.com).")
+    return {"status": "created", "added": added}
+
 
 @app.post("/api/generate-copy")
 async def generate_copy(payload: CopyRequest):
