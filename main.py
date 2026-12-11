@@ -30,10 +30,11 @@ templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
 
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 DEFAULT_GEMINI_MODELS = [
-    "gemini-2.5-flash",
-    "gemini-2.5-flash-lite",
-    "gemini-2.0-flash",
-    "gemini-2.0-flash-lite",
+   "gemini-3.5-flash-lite",
+    "gemini-3.8-flash",
+    "gemini-3.6-flash",
+    "gemini-4-neon",
+    "gemini-4-carbon",
 ]
 preferred_model = os.getenv("GEMINI_MODEL", "").strip()
 env_models = os.getenv("GEMINI_MODELS", "").strip()
