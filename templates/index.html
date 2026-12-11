@@ -375,7 +375,7 @@
             filename: file.name,
             title: titleInput.value.trim(),
             description: descInput.value,
-            scheduled_time: timeInput.value,
+            scheduled_time: new Date(timeInput.value).toISOString(),
             thumbnail: capturedThumbnail,
             group_ids: Array.from(document.querySelectorAll(".group-checkbox:checked")).map((b) => Number(b.value)),
           }),

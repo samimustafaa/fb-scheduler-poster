@@ -347,6 +347,7 @@ async def home(request: Request):
             "groups": groups,
             "r2_ready": all([R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET_NAME]),
         },
+        headers={"Cache-Control": "no-store"},
     )
 
 
@@ -376,6 +377,7 @@ async def scheduled_videos_page(request: Request):
             "scheduled_count": sched_cnt,
             "posted_count": post_cnt,
         },
+        headers={"Cache-Control": "no-store"},
     )
 
 
@@ -409,6 +411,7 @@ async def posted_videos_page(request: Request):
             "scheduled_count": sched_cnt,
             "posted_count": post_cnt,
         },
+        headers={"Cache-Control": "no-store"},
     )
 
 
@@ -431,6 +434,7 @@ async def groups_page(request: Request):
             "scheduled_count": sched_cnt,
             "posted_count": post_cnt,
         },
+        headers={"Cache-Control": "no-store"},
     )
 
 
