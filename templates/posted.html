@@ -125,8 +125,22 @@
                 {% else %}
                   <div id="groups-list-{{ v.id }}" class="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-48 overflow-y-auto pr-1">
                     {% for g in groups %}
-                      {% set is_checked = g.id in (v.target_groups or []) %}
-                      {% set is_shared = g.id in (v.shared_groups or []) %}
+                      {% set tg_raw = v.target_groups or [] %}
+                      {% if tg_raw is string %}
+                        {% set tg_norm = ',' ~ (tg_raw | replace('[', ',') | replace(']', ',') | replace(' ', '') | replace('"', '')) ~ ',' %}
+                        {% set is_checked = (',' ~ (g.id | string) ~ ',') in tg_norm %}
+                      {% else %}
+                        {% set is_checked = g.id in tg_raw %}
+                      {% endif %}
+
+                      {% set sg_raw = v.shared_groups or [] %}
+                      {% if sg_raw is string %}
+                        {% set sg_norm = ',' ~ (sg_raw | replace('[', ',') | replace(']', ',') | replace(' ', '') | replace('"', '')) ~ ',' %}
+                        {% set is_shared = (',' ~ (g.id | string) ~ ',') in sg_norm %}
+                      {% else %}
+                        {% set is_shared = g.id in sg_raw %}
+                      {% endif %}
+
                       <label class="flex items-center justify-between gap-2 p-2 rounded-lg border border-slate-200 hover:bg-slate-50 cursor-pointer text-xs">
                         <div class="flex items-center gap-2 min-w-0">
                           <input
