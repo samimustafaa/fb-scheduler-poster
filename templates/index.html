@@ -67,7 +67,7 @@
                 <option value="inspirational">Frymëzues</option>
                 <option value="professional">Profesional</option>
               </select>
-              <button type="button" id="aiBtn" class="rounded-xl bg-violet-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-violet-700 disabled:opacity-60">
+              <button type="button" id="aiBtn" class="inline-flex items-center justify-center gap-2 rounded-xl bg-violet-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-violet-700 disabled:cursor-not-allowed disabled:opacity-70">
                 Gjenero në Shqip (AI)
               </button>
             </div>
@@ -145,7 +145,7 @@
             </div>
           </div>
 
-          <button type="submit" id="submitBtn" class="mt-6 w-full rounded-xl bg-blue-600 py-3 text-sm font-bold text-white transition hover:bg-blue-700 disabled:opacity-60">
+          <button type="submit" id="submitBtn" class="mt-6 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-blue-600 py-3 text-sm font-bold text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-70">
             Planifiko Videon në Facebook
           </button>
         </form>
@@ -180,6 +180,13 @@
   </div>
 
   <script>
+    const SPINNER_SVG = `<svg class="h-4 w-4 animate-spin" viewBox="0 0 24 24" fill="none"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z"></path></svg>`;
+    function setBtnLoading(btn, isLoading, text) {
+      if (!btn.dataset.origHtml) btn.dataset.origHtml = btn.innerHTML;
+      btn.disabled = isLoading;
+      btn.innerHTML = isLoading ? `${SPINNER_SVG}<span>${text}</span>` : btn.dataset.origHtml;
+    }
+
     const toast = document.getElementById("toast");
     const videoInput = document.getElementById("videoInput");
     const titleInput = document.getElementById("title");
@@ -297,8 +304,7 @@
       const tone = document.getElementById("tone").value;
       if (!topic) return showToast("Shkruaj temën e videos së pari.", true);
 
-      aiBtn.disabled = true;
-      aiBtn.textContent = "Duke gjeneruar...";
+      setBtnLoading(aiBtn, true, "Duke gjeneruar...");
       try {
         const res = await fetch("/api/generate-copy", {
           method: "POST",
@@ -314,8 +320,7 @@
       } catch (err) {
         showToast(err.message, true);
       } finally {
-        aiBtn.disabled = false;
-        aiBtn.textContent = "Gjenero në Shqip (AI)";
+        setBtnLoading(aiBtn, false);
       }
     });
 
@@ -342,8 +347,7 @@
       const file = videoInput.files[0];
       if (!file) return showToast("Zgjidh një video së pari.", true);
 
-      submitBtn.disabled = true;
-      submitBtn.textContent = "Duke procesuar...";
+      setBtnLoading(submitBtn, true, "Duke ngarkuar videon...");
       progressWrap.classList.remove("hidden");
       progressBar.style.width = "0%";
       progressPct.textContent = "0%";
@@ -361,6 +365,7 @@
         progressLabel.textContent = "Duke ngarkuar videon në Cloud...";
         await uploadToR2(presignData.upload_url, file, presignData.content_type);
 
+        setBtnLoading(submitBtn, true, "Duke planifikuar në Facebook...");
         progressLabel.textContent = "Duke planifikuar në Facebook...";
         const schedRes = await fetch("/api/schedule-video", {
           method: "POST",
@@ -382,9 +387,7 @@
         setTimeout(() => { window.location.href = "/videos"; }, 1100);
       } catch (err) {
         showToast(err.message, true);
-      } finally {
-        submitBtn.disabled = false;
-        submitBtn.textContent = "Planifiko Videon në Facebook";
+        setBtnLoading(submitBtn, false);
       }
     });
   </script>

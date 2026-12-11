@@ -115,7 +115,7 @@
                         type="button"
                         onclick="shareToSelectedGroups(this, {{ v.id }})"
                         data-video-url="https://www.facebook.com/{{ fb_page_id }}/videos/{{ v.fb_video_id }}"
-                        class="mt-3 rounded-xl bg-blue-600 px-4 py-2 text-xs font-bold text-white transition hover:bg-blue-700"
+                        class="mt-3 inline-flex items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-2 text-xs font-bold text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-70"
                       >
                         Kopjo Linkun &amp; Hap Grupet e Zgjedhura
                       </button>
@@ -135,6 +135,13 @@
   </div>
 
   <script>
+    const SPINNER_SVG = `<svg class="h-3.5 w-3.5 animate-spin" viewBox="0 0 24 24" fill="none"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z"></path></svg>`;
+    function setBtnLoading(btn, isLoading, text) {
+      if (!btn.dataset.origHtml) btn.dataset.origHtml = btn.innerHTML;
+      btn.disabled = isLoading;
+      btn.innerHTML = isLoading ? `${SPINNER_SVG}<span>${text}</span>` : btn.dataset.origHtml;
+    }
+
     const toast = document.getElementById("toast");
     function showToast(msg, isError) {
       toast.textContent = msg;
@@ -161,6 +168,7 @@
         return showToast("Zgjidh të paktën një grup së pari.", true);
       }
 
+      setBtnLoading(btn, true, "Po hapen grupet...");
       const textToCopy = btn.dataset.videoUrl;
       try {
         await navigator.clipboard.writeText(textToCopy);
@@ -186,6 +194,7 @@
         });
       } catch (_) {}
 
+      setBtnLoading(btn, false);
       if (blocked > 0) {
         showToast(`Linku u kopjua! Shfletuesi bllokoi ${blocked} dritare — lejo "Pop-ups" për këtë faqe.`, true);
       } else {
