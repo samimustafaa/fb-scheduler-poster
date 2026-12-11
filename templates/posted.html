@@ -127,7 +127,7 @@
         return showToast("Zgjidh të paktën një grup së pari.", true);
       }
 
-      const textToCopy = `${btn.dataset.videoUrl}\n\n${btn.dataset.title}\n${btn.dataset.desc}`.trim();
+      const textToCopy = btn.dataset.videoUrl;
       try {
         await navigator.clipboard.writeText(textToCopy);
       } catch (_) {}
