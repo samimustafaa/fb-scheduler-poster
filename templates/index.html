@@ -8,6 +8,9 @@
   <style>
     body { font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
   </style>
+  <script type="speculationrules">
+    {"prerender": [{"where": {"href_matches": ["/", "/videos", "/posted", "/groups"]}, "eagerness": "moderate"}]}
+  </script>
 </head>
 <body class="min-h-screen bg-slate-50 text-slate-900">
   <div id="toast" class="fixed bottom-5 right-5 z-50 hidden max-w-sm rounded-xl px-4 py-3 text-sm font-semibold shadow-lg"></div>
@@ -80,7 +83,6 @@
             <textarea id="description" rows="3" placeholder="Përshkrimi dhe hashtags..." class="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm outline-none focus:border-blue-500"></textarea>
           </div>
 
-          <!-- Redesigned Calendar & Time Card -->
           <div class="mt-4 rounded-2xl border border-blue-200 bg-gradient-to-br from-blue-50/70 to-indigo-50/50 p-4">
             <div class="flex flex-wrap items-center justify-between gap-2">
               <label class="text-sm font-bold text-slate-900">5. Data &amp; Ora e Postimit</label>
@@ -194,10 +196,8 @@
 
     function applyDateObj(d) {
       const pad = (n) => String(n).padStart(2, "0");
-      const dateStr = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-      const timeStr = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
-      schedDate.value = dateStr;
-      schedClock.value = timeStr;
+      schedDate.value = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+      schedClock.value = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
       syncDateTime();
     }
 
@@ -253,7 +253,35 @@
       });
     }
 
-    videoInput.addEventListener("change", () => {
+    let capturedThumbnail = "";
+    function captureVideoThumbnail(file) {
+      return new Promise((resolve) => {
+        const v = document.createElement("video");
+        v.preload = "metadata";
+        v.muted = true;
+        v.playsInline = true;
+        const u = URL.createObjectURL(file);
+        v.src = u;
+        v.onloadeddata = () => { v.currentTime = Math.min(1, (v.duration || 2) / 2); };
+        v.onseeked = () => {
+          try {
+            const c = document.createElement("canvas");
+            const scale = Math.min(1, 360 / (v.videoWidth || 360));
+            c.width = Math.round((v.videoWidth || 360) * scale);
+            c.height = Math.round((v.videoHeight || 240) * scale);
+            c.getContext("2d").drawImage(v, 0, 0, c.width, c.height);
+            resolve(c.toDataURL("image/jpeg", 0.72));
+          } catch (_) {
+            resolve("");
+          } finally {
+            URL.revokeObjectURL(u);
+          }
+        };
+        v.onerror = () => { URL.revokeObjectURL(u); resolve(""); };
+      });
+    }
+
+    videoInput.addEventListener("change", async () => {
       const file = videoInput.files[0];
       if (!file) return;
       document.getElementById("fileLabel").textContent = `${file.name} (${(file.size / (1024 * 1024)).toFixed(1)} MB)`;
@@ -261,6 +289,7 @@
       vp.src = URL.createObjectURL(file);
       vp.classList.remove("hidden");
       document.getElementById("videoPlaceholder").classList.add("hidden");
+      capturedThumbnail = await captureVideoThumbnail(file);
     });
 
     aiBtn.addEventListener("click", async () => {
@@ -342,6 +371,7 @@
             title: titleInput.value.trim(),
             description: descInput.value,
             scheduled_time: timeInput.value,
+            thumbnail: capturedThumbnail,
             group_ids: Array.from(document.querySelectorAll(".group-checkbox:checked")).map((b) => Number(b.value)),
           }),
         });

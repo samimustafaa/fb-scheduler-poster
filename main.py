@@ -19,9 +19,11 @@ from pydantic import BaseModel
 
 try:
     import psycopg2
+    from psycopg2 import pool as pg_pool
     from psycopg2.extras import RealDictCursor
 except ImportError:
     psycopg2 = None
+    pg_pool = None
 
 load_dotenv()
 
@@ -59,24 +61,63 @@ DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
 IS_VERCEL = bool(os.getenv("VERCEL"))
 SQLITE_PATH = "/tmp/videos.db" if IS_VERCEL else str(Path(__file__).parent / "videos.db")
 
+_PG_POOL = None
+
+
+def _get_pg_pool():
+    global _PG_POOL
+    if _PG_POOL is None and DATABASE_URL and pg_pool is not None:
+        _PG_POOL = pg_pool.SimpleConnectionPool(
+            1, 5, DATABASE_URL, cursor_factory=RealDictCursor
+        )
+    return _PG_POOL
+
 
 def get_db():
-    if DATABASE_URL and psycopg2 is not None:
-        conn = psycopg2.connect(DATABASE_URL, cursor_factory=RealDictCursor)
-        return conn, "postgres"
+    pool_obj = _get_pg_pool()
+    if pool_obj is not None:
+        try:
+            conn = pool_obj.getconn()
+            if conn.closed:
+                pool_obj.putconn(conn, close=True)
+                conn = pool_obj.getconn()
+            return conn, "postgres"
+        except Exception:
+            conn = psycopg2.connect(DATABASE_URL, cursor_factory=RealDictCursor)
+            return conn, "postgres"
     conn = sqlite3.connect(SQLITE_PATH)
     conn.row_factory = sqlite3.Row
     return conn, "sqlite"
 
 
+def release_db(conn, kind: str):
+    pool_obj = _get_pg_pool()
+    if kind == "postgres" and pool_obj is not None:
+        try:
+            pool_obj.putconn(conn)
+            return
+        except Exception:
+            pass
+    try:
+        conn.close()
+    except Exception:
+        pass
+
+
 def get_counts(cur, kind: str, now_ts: int):
     p = "%s" if kind == "postgres" else "?"
-    cur.execute(f"SELECT COUNT(*) AS cnt FROM videos WHERE scheduled_ts > {p}", (now_ts,))
-    row_sched = cur.fetchone()
-    cur.execute(f"SELECT COUNT(*) AS cnt FROM videos WHERE scheduled_ts <= {p}", (now_ts,))
-    row_post = cur.fetchone()
-    sched_cnt = row_sched["cnt"] if isinstance(row_sched, dict) else row_sched[0]
-    post_cnt = row_post["cnt"] if isinstance(row_post, dict) else row_post[0]
+    cur.execute(
+        f"""
+        SELECT
+            COALESCE(SUM(CASE WHEN scheduled_ts > {p} THEN 1 ELSE 0 END), 0) AS sched_cnt,
+            COALESCE(SUM(CASE WHEN scheduled_ts <= {p} THEN 1 ELSE 0 END), 0) AS post_cnt
+        FROM videos
+        """,
+        (now_ts, now_ts),
+    )
+    row = cur.fetchone()
+    sched_cnt = row["sched_cnt"] if isinstance(row, dict) else row[0]
+    post_cnt = row["post_cnt"] if isinstance(row, dict) else row[1]
     return int(sched_cnt), int(post_cnt)
 
 
@@ -99,6 +140,7 @@ def init_db():
                     description TEXT NOT NULL DEFAULT '',
                     filename TEXT NOT NULL DEFAULT '',
                     object_key TEXT NOT NULL DEFAULT '',
+                    thumbnail TEXT NOT NULL DEFAULT '',
                     target_groups TEXT NOT NULL DEFAULT '[]',
                     shared_groups TEXT NOT NULL DEFAULT '[]',
                     scheduled_ts BIGINT NOT NULL,
@@ -108,6 +150,7 @@ def init_db():
                 """
             )
             cur.execute("ALTER TABLE videos ADD COLUMN IF NOT EXISTS object_key TEXT NOT NULL DEFAULT ''")
+            cur.execute("ALTER TABLE videos ADD COLUMN IF NOT EXISTS thumbnail TEXT NOT NULL DEFAULT ''")
             cur.execute("ALTER TABLE videos ADD COLUMN IF NOT EXISTS target_groups TEXT NOT NULL DEFAULT '[]'")
             cur.execute("ALTER TABLE videos ADD COLUMN IF NOT EXISTS shared_groups TEXT NOT NULL DEFAULT '[]'")
             cur.execute(
@@ -130,6 +173,7 @@ def init_db():
                     description TEXT NOT NULL DEFAULT '',
                     filename TEXT NOT NULL DEFAULT '',
                     object_key TEXT NOT NULL DEFAULT '',
+                    thumbnail TEXT NOT NULL DEFAULT '',
                     target_groups TEXT NOT NULL DEFAULT '[]',
                     shared_groups TEXT NOT NULL DEFAULT '[]',
                     scheduled_ts INTEGER NOT NULL,
@@ -140,6 +184,7 @@ def init_db():
             )
             for col_sql in [
                 "ALTER TABLE videos ADD COLUMN object_key TEXT NOT NULL DEFAULT ''",
+                "ALTER TABLE videos ADD COLUMN thumbnail TEXT NOT NULL DEFAULT ''",
                 "ALTER TABLE videos ADD COLUMN target_groups TEXT NOT NULL DEFAULT '[]'",
                 "ALTER TABLE videos ADD COLUMN shared_groups TEXT NOT NULL DEFAULT '[]'",
             ]:
@@ -159,7 +204,7 @@ def init_db():
             )
         conn.commit()
     finally:
-        conn.close()
+        release_db(conn, kind)
 
 
 init_db()
@@ -183,8 +228,7 @@ def get_r2_client():
 
 def enrich_videos(rows):
     s3 = None
-    if all([R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET_NAME]):
-        s3 = get_r2_client()
+    r2_ok = all([R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET_NAME])
 
     result = []
     for r in rows:
@@ -199,7 +243,9 @@ def enrich_videos(rows):
             item["shared_group_ids"] = []
 
         item["video_url"] = ""
-        if s3 and item.get("object_key"):
+        if not item.get("thumbnail") and r2_ok and item.get("object_key"):
+            if s3 is None:
+                s3 = get_r2_client()
             try:
                 item["video_url"] = s3.generate_presigned_url(
                     "get_object",
@@ -233,6 +279,7 @@ class ScheduleRequest(BaseModel):
     title: str
     description: str = ""
     scheduled_time: str
+    thumbnail: str = ""
     group_ids: List[int] = []
 
 
@@ -264,7 +311,7 @@ async def home(request: Request):
         sched_cnt, post_cnt = get_counts(cur, kind, now_ts)
         groups = get_all_groups(cur)
     finally:
-        conn.close()
+        release_db(conn, kind)
 
     return templates.TemplateResponse(
         request=request,
@@ -293,7 +340,7 @@ async def scheduled_videos_page(request: Request):
         groups = get_all_groups(cur)
         sched_cnt, post_cnt = get_counts(cur, kind, now_ts)
     finally:
-        conn.close()
+        release_db(conn, kind)
 
     return templates.TemplateResponse(
         request=request,
@@ -325,7 +372,7 @@ async def posted_videos_page(request: Request):
         groups = get_all_groups(cur)
         sched_cnt, post_cnt = get_counts(cur, kind, now_ts)
     finally:
-        conn.close()
+        release_db(conn, kind)
 
     return templates.TemplateResponse(
         request=request,
@@ -349,7 +396,7 @@ async def groups_page(request: Request):
         groups = get_all_groups(cur)
         sched_cnt, post_cnt = get_counts(cur, kind, now_ts)
     finally:
-        conn.close()
+        release_db(conn, kind)
 
     return templates.TemplateResponse(
         request=request,
@@ -382,7 +429,7 @@ async def add_group(payload: GroupRequest):
         )
         conn.commit()
     finally:
-        conn.close()
+        release_db(conn, kind)
 
     return {"status": "created", "name": name}
 
@@ -396,7 +443,7 @@ async def delete_group(group_id: int):
         cur.execute(f"DELETE FROM fb_groups WHERE id = {p}", (group_id,))
         conn.commit()
     finally:
-        conn.close()
+        release_db(conn, kind)
 
     return {"status": "deleted"}
 
@@ -443,7 +490,7 @@ async def bulk_add_groups(payload: BulkGroupRequest):
 
         conn.commit()
     finally:
-        conn.close()
+        release_db(conn, kind)
 
     if added == 0:
         raise HTTPException(status_code=400, detail="Nuk u shtua asnjë grup i ri (kontrollo linqet e facebook.com).")
@@ -574,6 +621,7 @@ async def schedule_video(payload: ScheduleRequest):
     data = fb_res.json()
     fb_video_id = str(data.get("id", ""))
     target_groups_json = json.dumps(payload.group_ids)
+    thumb = payload.thumbnail if payload.thumbnail.startswith("data:image/") else ""
 
     conn, kind = get_db()
     try:
@@ -581,8 +629,8 @@ async def schedule_video(payload: ScheduleRequest):
         p = "%s" if kind == "postgres" else "?"
         cur.execute(
             f"""
-            INSERT INTO videos (fb_video_id, title, description, filename, object_key, target_groups, shared_groups, scheduled_ts, scheduled_utc, created_utc)
-            VALUES ({p}, {p}, {p}, {p}, {p}, {p}, {p}, {p}, {p}, {p})
+            INSERT INTO videos (fb_video_id, title, description, filename, object_key, thumbnail, target_groups, shared_groups, scheduled_ts, scheduled_utc, created_utc)
+            VALUES ({p}, {p}, {p}, {p}, {p}, {p}, {p}, {p}, {p}, {p}, {p})
             """,
             (
                 fb_video_id,
@@ -590,6 +638,7 @@ async def schedule_video(payload: ScheduleRequest):
                 payload.description,
                 payload.filename,
                 payload.object_key,
+                thumb,
                 target_groups_json,
                 "[]",
                 scheduled_ts,
@@ -599,7 +648,7 @@ async def schedule_video(payload: ScheduleRequest):
         )
         conn.commit()
     finally:
-        conn.close()
+        release_db(conn, kind)
 
     return {
         "status": "scheduled",
@@ -622,7 +671,7 @@ async def update_video_groups(video_id: int, payload: GroupIdsRequest):
         conn.commit()
         return {"status": "updated", "count": len(payload.group_ids)}
     finally:
-        conn.close()
+        release_db(conn, kind)
 
 
 @app.post("/api/videos/{video_id}/mark-shared")
@@ -648,7 +697,7 @@ async def mark_video_shared(video_id: int, payload: GroupIdsRequest):
         conn.commit()
         return {"status": "updated", "shared_group_ids": merged}
     finally:
-        conn.close()
+        release_db(conn, kind)
 
 
 @app.put("/api/videos/{video_id}")
@@ -705,7 +754,7 @@ async def update_scheduled_video(video_id: int, payload: VideoUpdateRequest):
         conn.commit()
         return {"status": "updated", "message": f"U përditësua me sukses!{fb_note}"}
     finally:
-        conn.close()
+        release_db(conn, kind)
 
 
 @app.delete("/api/videos/{video_id}")
@@ -739,4 +788,4 @@ async def delete_scheduled_video(video_id: int):
         conn.commit()
         return {"status": "deleted", "message": f"Videoja u fshi!{fb_note}"}
     finally:
-        conn.close()
+        release_db(conn, kind)
