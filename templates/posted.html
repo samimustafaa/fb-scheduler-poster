@@ -186,8 +186,8 @@
                   <button
                     type="button"
                     id="btn-ext-stop-{{ v.id }}"
-                    onclick="stopExtensionShare()"
-                    class="hidden inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-red-600 text-white text-xs font-semibold hover:bg-red-700 transition"
+                    onclick="stopExtensionShare({{ v.id }}, this)"
+                    class="hidden inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-red-600 text-white text-xs font-semibold hover:bg-red-700 transition disabled:opacity-60"
                   >
                     <span>Ndalo</span>
                   </button>
@@ -342,7 +342,10 @@
       errorsBox.innerHTML = "";
 
       setButtonLoading(btn, true, "Duke shpërndarë...", "Shpërnda Automatikisht (Extension)");
-      if (stopBtn) stopBtn.classList.remove("hidden");
+      if (stopBtn) {
+        setButtonLoading(stopBtn, false, "", "Ndalo");
+        stopBtn.classList.remove("hidden");
+      }
 
       window.postMessage(
         {
@@ -355,7 +358,12 @@
       );
     }
 
-    function stopExtensionShare() {
+    function stopExtensionShare(videoId, btn) {
+      setButtonLoading(btn, true, "Duke u ndaluar...", "Ndalo");
+      const progressText = document.getElementById(`ext-progress-text-${videoId}`);
+      if (progressText) {
+        progressText.textContent = "Duke u ndaluar...";
+      }
       window.postMessage({ type: "FB_EXT_STOP_SHARE" }, "*");
     }
 
@@ -427,7 +435,10 @@
           progressText.textContent = `⛔ ${msg.error}`;
         }
         setButtonLoading(shareBtn, false, "", "Shpërnda Automatikisht (Extension)");
-        if (stopBtn) stopBtn.classList.add("hidden");
+        if (stopBtn) {
+          setButtonLoading(stopBtn, false, "", "Ndalo");
+          stopBtn.classList.add("hidden");
+        }
         alert(msg.error);
       } else if (msg.type === "FB_EXT_ALL_DONE") {
         if (progressBox && progressText) {
@@ -435,14 +446,20 @@
           progressText.textContent = `✓ Përfundoi! U shpërnda me sukses në ${msg.successCount}/${msg.total} grupe.`;
         }
         setButtonLoading(shareBtn, false, "", "Shpërnda Automatikisht (Extension)");
-        if (stopBtn) stopBtn.classList.add("hidden");
+        if (stopBtn) {
+          setButtonLoading(stopBtn, false, "", "Ndalo");
+          stopBtn.classList.add("hidden");
+        }
       } else if (msg.type === "FB_EXT_STOPPED") {
         if (progressBox && progressText) {
           progressBox.className = "mt-3 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900";
           progressText.textContent = `⏹ U ndalua (${msg.successCount}/${msg.total} grupe u postuan).`;
         }
         setButtonLoading(shareBtn, false, "", "Shpërnda Automatikisht (Extension)");
-        if (stopBtn) stopBtn.classList.add("hidden");
+        if (stopBtn) {
+          setButtonLoading(stopBtn, false, "", "Ndalo");
+          stopBtn.classList.add("hidden");
+        }
       }
     });
   </script>
