@@ -3,204 +3,426 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Të Postuara — Pendimi ne Islam</title>
-  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
-  <style>
-    body { font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
-  </style>
+  <title>Video të Postuara — Pendimi në Islam</title>
+  <script src="https://cdn.tailwindcss.com"></script>
   <script type="speculationrules">
-    {"prerender": [{"where": {"href_matches": ["/", "/videos", "/posted", "/groups"]}, "eagerness": "moderate"}]}
+    {
+      "prerender": [
+        {
+          "urls": ["/", "/videos", "/posted", "/groups"],
+          "eagerness": "moderate"
+        }
+      ]
+    }
   </script>
 </head>
-<body class="min-h-screen bg-slate-50 text-slate-900">
-  <div id="toast" class="fixed bottom-5 right-5 z-50 hidden max-w-sm rounded-xl px-4 py-3 text-sm font-semibold shadow-lg"></div>
-
-  <div class="mx-auto max-w-5xl px-4 py-6">
-    <header class="mb-6 flex flex-wrap items-center justify-between gap-4">
-      <div>
-        <h1 class="text-xl font-extrabold tracking-tight">Të Postuara (/posted)</h1>
-        <p class="text-xs text-slate-500">Videot e publikuara qëndrojnë këtu për 15 ditë dhe pastaj hiqen automatikisht</p>
+<body class="bg-slate-50 text-slate-900 min-h-screen">
+  <!-- Navbar -->
+  <header class="bg-white border-b border-slate-200 sticky top-0 z-30">
+    <div class="max-w-5xl mx-auto px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <a href="/" class="text-lg font-bold tracking-tight text-slate-900">Pendimi në Islam</a>
+        <span id="ext-status-badge" class="inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1 rounded-full bg-amber-50 text-amber-700 border border-amber-200">
+          <span class="w-2 h-2 rounded-full bg-amber-500"></span>
+          Extension i Painstaluar
+        </span>
       </div>
-      <nav class="flex flex-wrap items-center gap-2">
-        <a href="/" class="rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-100">Ngarko Video</a>
-        <a href="/videos" class="rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-100">
-          Të Planifikuara <span class="ml-1 rounded-full bg-slate-100 px-2 py-0.5 text-xs">{{ scheduled_count }}</span>
+      <nav class="flex items-center gap-2 text-sm font-medium">
+        <a href="/" class="px-3 py-1.5 rounded-lg text-slate-600 hover:bg-slate-100">Ngarko</a>
+        <a href="/videos" class="px-3 py-1.5 rounded-lg text-slate-600 hover:bg-slate-100">
+          Planifikuar <span class="ml-1 text-xs bg-slate-200 text-slate-700 px-1.5 py-0.5 rounded-full">{{ scheduled_count }}</span>
         </a>
-        <a href="/posted" class="rounded-xl bg-blue-600 px-4 py-2 text-sm font-semibold text-white shadow-sm">
-          Të Postuara <span class="ml-1 rounded-full bg-white/20 px-2 py-0.5 text-xs">{{ posted_count }}</span>
+        <a href="/posted" class="px-3 py-1.5 rounded-lg bg-slate-900 text-white">
+          Postuar <span class="ml-1 text-xs bg-slate-700 text-white px-1.5 py-0.5 rounded-full">{{ posted_count }}</span>
         </a>
-        <a href="/groups" class="rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-100">Grupet</a>
+        <a href="/groups" class="px-3 py-1.5 rounded-lg text-slate-600 hover:bg-slate-100">
+          Grupet <span class="ml-1 text-xs bg-slate-200 text-slate-700 px-1.5 py-0.5 rounded-full">{{ groups|length }}</span>
+        </a>
       </nav>
-    </header>
+    </div>
+  </header>
 
-    {% if videos %}
-      <div class="space-y-4">
+  <main class="max-w-5xl mx-auto px-4 py-8">
+    <div class="flex flex-wrap items-center justify-between gap-4 mb-6">
+      <div>
+        <h1 class="text-2xl font-bold text-slate-900">Videot e Postuara</h1>
+        <p class="text-sm text-slate-500 mt-1">Ruhen për 15 ditë. Zgjidh grupet dhe shpërndaji automatikisht me 12 sekonda pauzë ndërmjet tyre.</p>
+      </div>
+    </div>
+
+    {% if not videos %}
+      <div class="bg-white border border-slate-200 rounded-2xl p-10 text-center">
+        <p class="text-slate-500 text-sm">Nuk ka ende video të postuara.</p>
+        <a href="/" class="inline-block mt-4 px-4 py-2 rounded-xl bg-slate-900 text-white text-sm font-medium hover:bg-slate-800">Planifiko një video</a>
+      </div>
+    {% else %}
+      <div class="space-y-6">
         {% for v in videos %}
-          <div class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-            <div class="flex flex-wrap items-start gap-4">
-              <div class="relative h-24 w-36 shrink-0 overflow-hidden rounded-xl bg-gradient-to-br from-emerald-500 to-teal-700 shadow-sm">
+        {% set share_url = 'https://www.facebook.com/' ~ (fb_page_id | default('243139475541182')) ~ '/videos/' ~ v.fb_video_id if v.fb_video_id else v.file_url %}
+        <article id="video-card-{{ v.id }}" class="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm">
+          <div class="flex flex-col md:flex-row gap-5">
+            <!-- Thumbnail -->
+            <div class="w-full md:w-52 shrink-0">
+              <div class="aspect-video bg-slate-900 rounded-xl overflow-hidden border border-slate-200 relative">
                 {% if v.thumbnail %}
-                  <img src="{{ v.thumbnail }}" alt="{{ v.title }}" class="h-full w-full object-cover" />
-                {% elif v.video_url %}
-                  <video src="{{ v.video_url }}#t=0.5" preload="metadata" muted playsinline class="h-full w-full object-cover"></video>
+                  <img src="{{ v.thumbnail }}" alt="{{ v.title }}" class="w-full h-full object-cover" />
+                {% elif v.file_url %}
+                  <video src="{{ v.file_url }}#t=0.5" preload="metadata" muted playsinline class="w-full h-full object-cover"></video>
+                {% else %}
+                  <div class="w-full h-full flex items-center justify-center text-xs text-slate-400">Pa foto</div>
                 {% endif %}
-                <div class="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/20">
-                  <div class="flex h-9 w-9 items-center justify-center rounded-full bg-white/90 text-emerald-600 shadow">
-                    <svg class="ml-0.5 h-5 w-5" fill="currentColor" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
-                  </div>
-                </div>
               </div>
-
-              <div class="min-w-0 flex-1">
-                <div class="flex flex-wrap items-center gap-2">
-                  <span class="rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-xs font-bold text-emerald-700">Posted</span>
-                  <span class="rounded-full border border-teal-200 bg-teal-50 px-2.5 py-0.5 text-xs font-semibold text-teal-700">
-                    <span class="local-time" data-utc="{{ v.scheduled_utc }}">{{ v.scheduled_utc }}</span>
-                  </span>
-                  {% if v.shared_group_ids %}
-                    <span class="rounded-full border border-blue-200 bg-blue-50 px-2.5 py-0.5 text-xs font-semibold text-blue-700">
-                      Shpërndarë në {{ v.shared_group_ids | length }} grupe ✓
-                    </span>
-                  {% endif %}
-                </div>
-
-                <h2 class="mt-2 text-base font-bold text-slate-900">{{ v.title }}</h2>
-                <p class="mt-1 whitespace-pre-line text-sm text-slate-600">{{ v.description }}</p>
-
-                <div class="mt-3 flex flex-wrap items-center gap-2 text-xs">
-                  <span class="rounded-lg border border-slate-200 bg-slate-100 px-2.5 py-1 font-medium text-slate-700">
-                    File: <strong class="text-slate-900">{{ v.filename }}</strong>
-                  </span>
-                  <span class="rounded-lg border border-violet-200 bg-violet-50 px-2.5 py-1 font-medium text-violet-800">
-                    FB ID: <strong>{{ v.fb_video_id }}</strong>
-                  </span>
-                  {% if fb_page_id and v.fb_video_id %}
-                    <a href="https://www.facebook.com/{{ fb_page_id }}/videos/{{ v.fb_video_id }}" target="_blank" class="rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 font-bold text-blue-700 hover:bg-blue-100">
-                      Shikoje në Facebook ↗
-                    </a>
-                  {% endif %}
-                </div>
-
-                {% if groups and fb_page_id and v.fb_video_id %}
-                  <details class="mt-4 rounded-xl border border-slate-200 bg-slate-50">
-                    <summary class="flex cursor-pointer list-none items-center justify-between px-3.5 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-100">
-                      <span>Shpërnda në Grupe ({{ v.shared_group_ids | length }}/{{ groups | length }} postuar)</span>
-                      <span class="text-blue-600">Hap listën e grupeve ▾</span>
-                    </summary>
-                    <div class="border-t border-slate-200 p-3.5">
-                      <div class="mb-2.5 flex items-center justify-between">
-                        <span class="text-xs text-slate-500">Zgjidh grupet ku dëshiron ta hapësh videon:</span>
-                        <button type="button" onclick="toggleCardGroups({{ v.id }})" class="text-xs font-semibold text-blue-600 hover:underline">Zgjidh / Hiq të gjitha</button>
-                      </div>
-                      <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                        {% for g in groups %}
-                          <label class="flex cursor-pointer items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:border-blue-400">
-                            <span class="flex min-w-0 items-center gap-2">
-                              <input
-                                type="checkbox"
-                                class="share-cb-{{ v.id }} h-4 w-4 rounded border-slate-300 text-blue-600"
-                                value="{{ g.id }}"
-                                data-url="{{ g.url }}"
-                                {% if g.id in v.selected_group_ids %}checked{% endif %}
-                              />
-                              <span class="truncate">{{ g.name }}</span>
-                            </span>
-                            <span id="shared-badge-{{ v.id }}-{{ g.id }}" class="shrink-0 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-700 {% if g.id not in v.shared_group_ids %}hidden{% endif %}">
-                              Postuar ✓
-                            </span>
-                          </label>
-                        {% endfor %}
-                      </div>
-                      <button
-                        type="button"
-                        onclick="shareToSelectedGroups(this, {{ v.id }})"
-                        data-video-url="https://www.facebook.com/{{ fb_page_id }}/videos/{{ v.fb_video_id }}"
-                        class="mt-3 inline-flex items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-2 text-xs font-bold text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-70"
-                      >
-                        Kopjo Linkun &amp; Hap Grupet e Zgjedhura
-                      </button>
-                    </div>
-                  </details>
+              <div class="mt-2.5 flex flex-wrap gap-1.5">
+                {% if v.fb_video_id %}
+                  <span class="text-[11px] font-medium px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200">FB ID: {{ v.fb_video_id }}</span>
+                {% else %}
+                  <span class="text-[11px] font-medium px-2 py-0.5 rounded-md bg-amber-50 text-amber-700 border border-amber-200">Vetëm R2</span>
                 {% endif %}
               </div>
             </div>
+
+            <!-- Content & Group Controls -->
+            <div class="flex-1 min-w-0">
+              <div class="flex items-start justify-between gap-3">
+                <div>
+                  <h2 class="text-lg font-semibold text-slate-900 leading-snug">{{ v.title or 'Pa titull' }}</h2>
+                  <p class="text-xs text-slate-500 mt-1">
+                    Postuar më: <span class="local-time font-medium text-slate-700" data-ts="{{ v.scheduled_ts }}"></span>
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onclick="deleteVideo({{ v.id }}, this)"
+                  class="shrink-0 inline-flex items-center gap-1.5 text-xs font-medium px-3 py-1.5 rounded-lg border border-red-200 text-red-600 hover:bg-red-50 transition"
+                >
+                  <span>Fshi</span>
+                </button>
+              </div>
+
+              {% if v.description %}
+                <p class="text-sm text-slate-600 mt-2.5 whitespace-pre-line line-clamp-3">{{ v.description }}</p>
+              {% endif %}
+
+              <!-- Video Link -->
+              <div class="mt-3 flex items-center gap-2 text-xs bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
+                <span class="text-slate-500 shrink-0">Linku:</span>
+                <a href="{{ share_url }}" target="_blank" rel="noopener noreferrer" class="text-blue-600 hover:underline truncate">{{ share_url }}</a>
+              </div>
+
+              <!-- Groups Selection -->
+              <div class="mt-4 border-t border-slate-100 pt-4">
+                <div class="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+                  <span class="text-xs font-semibold uppercase tracking-wider text-slate-500">Grupet e Zgjedhura</span>
+                  <div class="flex items-center gap-2">
+                    <button type="button" onclick="toggleAllGroups({{ v.id }}, true)" class="text-xs text-blue-600 hover:underline">Zgjidh të gjitha</button>
+                    <span class="text-slate-300">|</span>
+                    <button type="button" onclick="toggleAllGroups({{ v.id }}, false)" class="text-xs text-slate-500 hover:underline">Hiq të gjitha</button>
+                  </div>
+                </div>
+
+                {% if not groups %}
+                  <p class="text-xs text-slate-500">Nuk ke shtuar ende grupe. <a href="/groups" class="text-blue-600 underline">Shto grupe këtu</a>.</p>
+                {% else %}
+                  <div id="groups-list-{{ v.id }}" class="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-48 overflow-y-auto pr-1">
+                    {% for g in groups %}
+                      {% set is_checked = g.id in (v.target_groups or []) %}
+                      {% set is_shared = g.id in (v.shared_groups or []) %}
+                      <label class="flex items-center justify-between gap-2 p-2 rounded-lg border border-slate-200 hover:bg-slate-50 cursor-pointer text-xs">
+                        <div class="flex items-center gap-2 min-w-0">
+                          <input
+                            type="checkbox"
+                            class="group-checkbox-{{ v.id }} rounded border-slate-300 text-slate-900 focus:ring-slate-900"
+                            value="{{ g.id }}"
+                            data-name="{{ g.name }}"
+                            data-url="{{ g.url }}"
+                            {% if is_checked %}checked{% endif %}
+                          />
+                          <span class="truncate font-medium text-slate-700">{{ g.name }}</span>
+                        </div>
+                        <span
+                          id="shared-badge-{{ v.id }}-{{ g.id }}"
+                          class="shrink-0 text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 {% if not is_shared %}hidden{% endif %}"
+                        >
+                          Postuar ✓
+                        </span>
+                      </label>
+                    {% endfor %}
+                  </div>
+                {% endif %}
+
+                <!-- Live Extension Progress Banner -->
+                <div id="ext-progress-{{ v.id }}" class="hidden mt-3 rounded-xl border border-blue-200 bg-blue-50 px-3.5 py-2.5 text-xs text-blue-900">
+                  <div class="flex items-center justify-between gap-2">
+                    <span id="ext-progress-text-{{ v.id }}" class="font-medium">Duke u përgatitur...</span>
+                  </div>
+                  <div id="ext-errors-{{ v.id }}" class="mt-1.5 space-y-1 text-red-700"></div>
+                </div>
+
+                <!-- Action Buttons -->
+                <div class="mt-4 flex flex-wrap items-center gap-2.5">
+                  <button
+                    type="button"
+                    id="btn-ext-share-{{ v.id }}"
+                    onclick="startExtensionShare({{ v.id }}, '{{ share_url }}', this)"
+                    class="hidden inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 transition disabled:opacity-60"
+                  >
+                    <span>Shpërnda Automatikisht (Extension)</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    id="btn-ext-stop-{{ v.id }}"
+                    onclick="stopExtensionShare()"
+                    class="hidden inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-red-600 text-white text-xs font-semibold hover:bg-red-700 transition"
+                  >
+                    <span>Ndalo</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onclick="manualOpenGroups({{ v.id }}, '{{ share_url }}', this)"
+                    class="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 transition disabled:opacity-60"
+                  >
+                    <span>Kopjo Linkun & Hap Grupet</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onclick="saveVideoGroups({{ v.id }}, this)"
+                    class="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-slate-700 text-xs font-semibold hover:bg-slate-50 transition disabled:opacity-60"
+                  >
+                    <span>Ruaj Grupet</span>
+                  </button>
+                </div>
+              </div>
+            </div>
           </div>
+        </article>
         {% endfor %}
       </div>
-    {% else %}
-      <div class="rounded-2xl border border-slate-200 bg-white p-12 text-center shadow-sm">
-        <p class="text-sm text-slate-500">Ende nuk ka video të postuara.</p>
-      </div>
     {% endif %}
-  </div>
+  </main>
 
   <script>
-    const SPINNER_SVG = `<svg class="h-3.5 w-3.5 animate-spin" viewBox="0 0 24 24" fill="none"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z"></path></svg>`;
-    function setBtnLoading(btn, isLoading, text) {
-      if (!btn.dataset.origHtml) btn.dataset.origHtml = btn.innerHTML;
+    const SPINNER_SVG = `<svg class="animate-spin h-3.5 w-3.5" viewBox="0 0 24 24" fill="none"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z"></path></svg>`;
+    let extensionReady = false;
+
+    function setButtonLoading(btn, isLoading, loadingText, defaultText) {
+      if (!btn) return;
       btn.disabled = isLoading;
-      btn.innerHTML = isLoading ? `${SPINNER_SVG}<span>${text}</span>` : btn.dataset.origHtml;
+      btn.innerHTML = isLoading
+        ? `${SPINNER_SVG}<span>${loadingText}</span>`
+        : `<span>${defaultText}</span>`;
     }
 
-    const toast = document.getElementById("toast");
-    function showToast(msg, isError) {
-      toast.textContent = msg;
-      toast.className = "fixed bottom-5 right-5 z-50 max-w-sm rounded-xl px-4 py-3 text-sm font-semibold shadow-lg " +
-        (isError ? "bg-red-600 text-white" : "bg-emerald-600 text-white");
-      clearTimeout(window._t);
-      window._t = setTimeout(() => toast.classList.add("hidden"), 4500);
-    }
-
+    // Format UTC timestamps to user's local time
     document.querySelectorAll(".local-time").forEach((el) => {
-      const d = new Date(el.dataset.utc);
-      if (!isNaN(d)) el.textContent = d.toLocaleString("sq-AL", { dateStyle: "medium", timeStyle: "short" });
+      const ts = Number(el.dataset.ts);
+      if (!ts) return;
+      const d = new Date(ts * 1000);
+      el.textContent = d.toLocaleString("sq-AL", {
+        day: "2-digit",
+        month: "short",
+        year: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+      });
     });
 
-    function toggleCardGroups(videoId) {
-      const boxes = document.querySelectorAll(`.share-cb-${videoId}`);
-      const allChecked = Array.from(boxes).every((b) => b.checked);
-      boxes.forEach((b) => { b.checked = !allChecked; });
+    function enableExtensionUI() {
+      if (extensionReady) return;
+      extensionReady = true;
+      const badge = document.getElementById("ext-status-badge");
+      if (badge) {
+        badge.className = "inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200";
+        badge.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-500"></span> Extension Aktiv ✓`;
+      }
+      document.querySelectorAll('[id^="btn-ext-share-"]').forEach((btn) => {
+        btn.classList.remove("hidden");
+      });
     }
 
-    async function shareToSelectedGroups(btn, videoId) {
-      const selected = Array.from(document.querySelectorAll(`.share-cb-${videoId}:checked`));
+    // Detect Chrome Extension
+    function pingExtension() {
+      window.postMessage({ type: "FB_EXT_PING" }, "*");
+    }
+    pingExtension();
+    setTimeout(pingExtension, 500);
+
+    function toggleAllGroups(videoId, checked) {
+      document.querySelectorAll(`.group-checkbox-${videoId}`).forEach((cb) => {
+        cb.checked = checked;
+      });
+    }
+
+    function getSelectedGroups(videoId) {
+      const selected = [];
+      document.querySelectorAll(`.group-checkbox-${videoId}:checked`).forEach((cb) => {
+        selected.push({
+          id: Number(cb.value),
+          name: cb.dataset.name,
+          url: cb.dataset.url,
+        });
+      });
+      return selected;
+    }
+
+    async function saveVideoGroups(videoId, btn) {
+      const groupIds = getSelectedGroups(videoId).map((g) => g.id);
+      setButtonLoading(btn, true, "Ndryshimet po ruhen...", "Ruaj Grupet");
+      try {
+        const res = await fetch(`/api/videos/${videoId}/groups`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ target_groups: groupIds }),
+        });
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          alert(err.detail || "Gabim gjatë ruajtjes së grupeve.");
+        }
+      } catch (e) {
+        alert("Gabim rrjeti gjatë ruajtjes.");
+      } finally {
+        setButtonLoading(btn, false, "", "Ruaj Grupet");
+      }
+    }
+
+    async function manualOpenGroups(videoId, videoUrl, btn) {
+      const selected = getSelectedGroups(videoId);
       if (selected.length === 0) {
-        return showToast("Zgjidh të paktën një grup së pari.", true);
+        alert("Zgjidh të paktën një grup.");
+        return;
+      }
+      setButtonLoading(btn, true, "Po hapen grupet...", "Kopjo Linkun & Hap Grupet");
+      try {
+        await navigator.clipboard.writeText(videoUrl);
+      } catch (_) {}
+      selected.forEach((g) => window.open(g.url, "_blank", "noopener"));
+      setTimeout(() => {
+        setButtonLoading(btn, false, "", "Kopjo Linkun & Hap Grupet");
+      }, 1000);
+    }
+
+    async function startExtensionShare(videoId, videoUrl, btn) {
+      const selected = getSelectedGroups(videoId);
+      if (selected.length === 0) {
+        alert("Zgjidh të paktën një grup para se të fillosh shpërndarjen.");
+        return;
       }
 
-      setBtnLoading(btn, true, "Po hapen grupet...");
-      const textToCopy = btn.dataset.videoUrl;
-      try {
-        await navigator.clipboard.writeText(textToCopy);
-      } catch (_) {}
+      // Save selected groups first
+      await fetch(`/api/videos/${videoId}/groups`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ target_groups: selected.map((g) => g.id) }),
+      }).catch(() => {});
 
-      let blocked = 0;
-      const groupIds = [];
-      selected.forEach((cb) => {
-        groupIds.push(Number(cb.value));
-        const win = window.open(cb.dataset.url, "_blank");
-        if (!win) blocked += 1;
-      });
+      const progressBox = document.getElementById(`ext-progress-${videoId}`);
+      const progressText = document.getElementById(`ext-progress-text-${videoId}`);
+      const errorsBox = document.getElementById(`ext-errors-${videoId}`);
+      const stopBtn = document.getElementById(`btn-ext-stop-${videoId}`);
 
+      progressBox.classList.remove("hidden");
+      progressBox.className = "mt-3 rounded-xl border border-blue-200 bg-blue-50 px-3.5 py-2.5 text-xs text-blue-900";
+      progressText.textContent = `Duke nisur shpërndarjen në ${selected.length} grupe...`;
+      errorsBox.innerHTML = "";
+
+      setButtonLoading(btn, true, "Duke shpërndarë...", "Shpërnda Automatikisht (Extension)");
+      if (stopBtn) stopBtn.classList.remove("hidden");
+
+      window.postMessage(
+        {
+          type: "FB_EXT_START_SHARE",
+          videoId,
+          videoUrl,
+          groups: selected,
+        },
+        "*"
+      );
+    }
+
+    function stopExtensionShare() {
+      window.postMessage({ type: "FB_EXT_STOP_SHARE" }, "*");
+    }
+
+    async function markGroupShared(videoId, groupId) {
+      const badge = document.getElementById(`shared-badge-${videoId}-${groupId}`);
+      if (badge) badge.classList.remove("hidden");
       try {
         await fetch(`/api/videos/${videoId}/mark-shared`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ group_ids: groupIds }),
-        });
-        groupIds.forEach((gid) => {
-          const badge = document.getElementById(`shared-badge-${videoId}-${gid}`);
-          if (badge) badge.classList.remove("hidden");
+          body: JSON.stringify({ group_id: groupId }),
         });
       } catch (_) {}
+    }
 
-      setBtnLoading(btn, false);
-      if (blocked > 0) {
-        showToast(`Linku u kopjua! Shfletuesi bllokoi ${blocked} dritare — lejo "Pop-ups" për këtë faqe.`, true);
-      } else {
-        showToast(`Linku u kopjua dhe u hapën ${selected.length} grupe! Bëj Ctrl+V dhe Post.`, false);
+    async function deleteVideo(videoId, btn) {
+      if (!confirm("A je i sigurt që do ta fshish këtë video?")) return;
+      setButtonLoading(btn, true, "Duke fshirë...", "Fshi");
+      try {
+        const res = await fetch(`/api/videos/${videoId}`, { method: "DELETE" });
+        if (res.ok) {
+          document.getElementById(`video-card-${videoId}`)?.remove();
+        } else {
+          const err = await res.json().catch(() => ({}));
+          alert(err.detail || "Gabim gjatë fshirjes.");
+          setButtonLoading(btn, false, "", "Fshi");
+        }
+      } catch (e) {
+        alert("Gabim rrjeti gjatë fshirjes.");
+        setButtonLoading(btn, false, "", "Fshi");
       }
     }
+
+    // Listen to events coming back from the Chrome Extension
+    window.addEventListener("message", (event) => {
+      if (event.source !== window || !event.data || !event.data.type) return;
+      const msg = event.data;
+
+      if (msg.type === "FB_EXT_PONG") {
+        enableExtensionUI();
+        return;
+      }
+
+      if (msg.type === "FB_EXT_BUSY") {
+        alert(msg.error || "Një shpërndarje tjetër është duke u kryer tani.");
+        return;
+      }
+
+      const vid = msg.videoId;
+      if (!vid) return;
+
+      const progressBox = document.getElementById(`ext-progress-${vid}`);
+      const progressText = document.getElementById(`ext-progress-text-${vid}`);
+      const errorsBox = document.getElementById(`ext-errors-${vid}`);
+      const shareBtn = document.getElementById(`btn-ext-share-${vid}`);
+      const stopBtn = document.getElementById(`btn-ext-stop-${vid}`);
+
+      if (msg.type === "FB_EXT_PROGRESS" && progressText) {
+        progressText.textContent = `${msg.index}/${msg.total} — Po postohet te "${msg.groupName}"...`;
+      } else if (msg.type === "FB_EXT_GROUP_DONE") {
+        markGroupShared(vid, msg.groupId);
+      } else if (msg.type === "FB_EXT_GROUP_ERROR" && errorsBox) {
+        const line = document.createElement("div");
+        line.textContent = `⚠️ ${msg.groupName}: ${msg.error}`;
+        errorsBox.appendChild(line);
+      } else if (msg.type === "FB_EXT_ALL_DONE") {
+        if (progressBox && progressText) {
+          progressBox.className = "mt-3 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs text-emerald-900";
+          progressText.textContent = `✓ Përfundoi! U shpërnda me sukses në ${msg.successCount}/${msg.total} grupe.`;
+        }
+        setButtonLoading(shareBtn, false, "", "Shpërnda Automatikisht (Extension)");
+        if (stopBtn) stopBtn.classList.add("hidden");
+      } else if (msg.type === "FB_EXT_STOPPED") {
+        if (progressBox && progressText) {
+          progressBox.className = "mt-3 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900";
+          progressText.textContent = `⏹ U ndalua (${msg.successCount}/${msg.total} grupe u postuan).`;
+        }
+        setButtonLoading(shareBtn, false, "", "Shpërnda Automatikisht (Extension)");
+        if (stopBtn) stopBtn.classList.add("hidden");
+      }
+    });
   </script>
 </body>
 </html>
