@@ -11,7 +11,7 @@ import requests
 from botocore.config import Config
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.templating import Jinja2Templates
 from google import genai
 from google.genai import types
@@ -29,6 +29,19 @@ load_dotenv()
 
 app = FastAPI(title="Pendimi ne Islam — Video Scheduler")
 templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
+
+ALLOWED_IPS = {ip.strip() for ip in os.getenv("ALLOWED_IPS", "").split(",") if ip.strip()}
+
+
+@app.middleware("http")
+async def ip_allowlist_middleware(request: Request, call_next):
+    if ALLOWED_IPS and request.method in {"POST", "PUT", "DELETE"}:
+        forwarded = request.headers.get("x-forwarded-for", "")
+        client_ip = forwarded.split(",")[0].strip() if forwarded else (request.client.host if request.client else "")
+        if client_ip not in ALLOWED_IPS:
+            return JSONResponse(status_code=403, content={"detail": "Nuk ke leje nga kjo pajisje (IP e paautorizuar)."})
+    return await call_next(request)
+
 
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 DEFAULT_GEMINI_MODELS = [
@@ -241,6 +254,18 @@ def enrich_videos(rows):
             item["shared_group_ids"] = json.loads(item.get("shared_groups") or "[]")
         except Exception:
             item["shared_group_ids"] = []
+
+        if not item.get("thumbnail") and FB_PAGE_ACCESS_TOKEN and item.get("fb_video_id"):
+            try:
+                fb_res = requests.get(
+                    f"https://graph.facebook.com/{FB_GRAPH_VERSION}/{item['fb_video_id']}",
+                    params={"fields": "picture", "access_token": FB_PAGE_ACCESS_TOKEN},
+                    timeout=3,
+                )
+                if fb_res.ok:
+                    item["thumbnail"] = fb_res.json().get("picture", "")
+            except Exception:
+                pass
 
         item["video_url"] = ""
         if not item.get("thumbnail") and r2_ok and item.get("object_key"):
