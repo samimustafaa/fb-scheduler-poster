@@ -26,6 +26,7 @@
         <a href="/posted" class="rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-100">
           Të Postuara <span class="ml-1 rounded-full bg-slate-100 px-2 py-0.5 text-xs">{{ posted_count }}</span>
         </a>
+        <a href="/groups" class="rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-100">Grupet</a>
       </nav>
     </header>
 
@@ -82,6 +83,30 @@
           <div class="mt-4">
             <label for="scheduledTime" class="block text-sm font-semibold">5. Data &amp; Ora e Postimit (min. 10 min më vonë)</label>
             <input id="scheduledTime" type="datetime-local" required class="mt-1.5 w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm outline-none focus:border-blue-500" />
+          </div>
+
+          <div class="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-4">
+            <div class="flex items-center justify-between gap-2">
+              <label class="text-sm font-semibold">6. Grupet për Shpërndarje (Opsionale)</label>
+              <div class="flex items-center gap-3 text-xs">
+                {% if groups %}
+                  <button type="button" id="toggleAllGroups" class="font-semibold text-blue-600 hover:underline">Zgjidh të gjitha</button>
+                {% endif %}
+                <a href="/groups" class="font-semibold text-slate-500 hover:underline">Menaxho grupet</a>
+              </div>
+            </div>
+            {% if groups %}
+              <div class="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                {% for g in groups %}
+                  <label class="flex cursor-pointer items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:border-blue-400">
+                    <input type="checkbox" class="group-checkbox h-4 w-4 rounded border-slate-300 text-blue-600" value="{{ g.id }}" />
+                    <span class="truncate">{{ g.name }}</span>
+                  </label>
+                {% endfor %}
+              </div>
+            {% else %}
+              <p class="mt-2 text-xs text-slate-500">Nuk ke ruajtur ende grupe. <a href="/groups" class="font-semibold text-blue-600 hover:underline">Shto grupet këtu</a>.</p>
+            {% endif %}
           </div>
 
           <div id="progressWrap" class="mt-4 hidden">
@@ -164,6 +189,16 @@
     titleInput.addEventListener("input", updatePreview);
     descInput.addEventListener("input", updatePreview);
     timeInput.addEventListener("change", updatePreview);
+
+    const toggleBtn = document.getElementById("toggleAllGroups");
+    if (toggleBtn) {
+      toggleBtn.addEventListener("click", () => {
+        const boxes = document.querySelectorAll(".group-checkbox");
+        const allChecked = Array.from(boxes).every((b) => b.checked);
+        boxes.forEach((b) => { b.checked = !allChecked; });
+        toggleBtn.textContent = allChecked ? "Zgjidh të gjitha" : "Hiq të gjitha";
+      });
+    }
 
     videoInput.addEventListener("change", () => {
       const file = videoInput.files[0];
@@ -254,6 +289,7 @@
             title: titleInput.value.trim(),
             description: descInput.value,
             scheduled_time: timeInput.value,
+            group_ids: Array.from(document.querySelectorAll(".group-checkbox:checked")).map((b) => Number(b.value)),
           }),
         });
         const schedData = await schedRes.json();

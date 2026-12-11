@@ -1,8 +1,10 @@
+import json
 import os
 import sqlite3
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import List
 
 import boto3
 import requests
@@ -77,6 +79,11 @@ def get_counts(cur, kind: str, now_ts: int):
     return int(sched_cnt), int(post_cnt)
 
 
+def get_all_groups(cur):
+    cur.execute("SELECT id, name, url, created_utc FROM fb_groups ORDER BY id ASC")
+    return [dict(r) for r in cur.fetchall()]
+
+
 def init_db():
     conn, kind = get_db()
     try:
@@ -91,6 +98,7 @@ def init_db():
                     description TEXT NOT NULL DEFAULT '',
                     filename TEXT NOT NULL DEFAULT '',
                     object_key TEXT NOT NULL DEFAULT '',
+                    target_groups TEXT NOT NULL DEFAULT '[]',
                     scheduled_ts BIGINT NOT NULL,
                     scheduled_utc TEXT NOT NULL,
                     created_utc TEXT NOT NULL
@@ -98,6 +106,17 @@ def init_db():
                 """
             )
             cur.execute("ALTER TABLE videos ADD COLUMN IF NOT EXISTS object_key TEXT NOT NULL DEFAULT ''")
+            cur.execute("ALTER TABLE videos ADD COLUMN IF NOT EXISTS target_groups TEXT NOT NULL DEFAULT '[]'")
+            cur.execute(
+                """
+                CREATE TABLE IF NOT EXISTS fb_groups (
+                    id SERIAL PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    url TEXT NOT NULL,
+                    created_utc TEXT NOT NULL
+                )
+                """
+            )
         else:
             cur.execute(
                 """
@@ -108,16 +127,31 @@ def init_db():
                     description TEXT NOT NULL DEFAULT '',
                     filename TEXT NOT NULL DEFAULT '',
                     object_key TEXT NOT NULL DEFAULT '',
+                    target_groups TEXT NOT NULL DEFAULT '[]',
                     scheduled_ts INTEGER NOT NULL,
                     scheduled_utc TEXT NOT NULL,
                     created_utc TEXT NOT NULL
                 )
                 """
             )
-            try:
-                cur.execute("ALTER TABLE videos ADD COLUMN object_key TEXT NOT NULL DEFAULT ''")
-            except sqlite3.OperationalError:
-                pass
+            for col_sql in [
+                "ALTER TABLE videos ADD COLUMN object_key TEXT NOT NULL DEFAULT ''",
+                "ALTER TABLE videos ADD COLUMN target_groups TEXT NOT NULL DEFAULT '[]'",
+            ]:
+                try:
+                    cur.execute(col_sql)
+                except sqlite3.OperationalError:
+                    pass
+            cur.execute(
+                """
+                CREATE TABLE IF NOT EXISTS fb_groups (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL,
+                    url TEXT NOT NULL,
+                    created_utc TEXT NOT NULL
+                )
+                """
+            )
         conn.commit()
     finally:
         conn.close()
@@ -163,12 +197,18 @@ class ScheduleRequest(BaseModel):
     title: str
     description: str = ""
     scheduled_time: str
+    group_ids: List[int] = []
 
 
 class VideoUpdateRequest(BaseModel):
     title: str
     description: str = ""
     scheduled_time: str
+
+
+class GroupRequest(BaseModel):
+    name: str
+    url: str
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -178,6 +218,7 @@ async def home(request: Request):
     try:
         cur = conn.cursor()
         sched_cnt, post_cnt = get_counts(cur, kind, now_ts)
+        groups = get_all_groups(cur)
     finally:
         conn.close()
 
@@ -187,6 +228,7 @@ async def home(request: Request):
         context={
             "scheduled_count": sched_cnt,
             "posted_count": post_cnt,
+            "groups": groups,
             "r2_ready": all([R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET_NAME]),
         },
     )
@@ -233,7 +275,15 @@ async def posted_videos_page(request: Request):
             f"SELECT * FROM videos WHERE scheduled_ts <= {p} ORDER BY scheduled_ts DESC",
             (now_ts,),
         )
-        rows = [dict(r) for r in cur.fetchall()]
+        rows = []
+        for r in cur.fetchall():
+            item = dict(r)
+            try:
+                item["selected_group_ids"] = json.loads(item.get("target_groups") or "[]")
+            except Exception:
+                item["selected_group_ids"] = []
+            rows.append(item)
+        groups = get_all_groups(cur)
         sched_cnt, post_cnt = get_counts(cur, kind, now_ts)
     finally:
         conn.close()
@@ -243,11 +293,73 @@ async def posted_videos_page(request: Request):
         name="posted.html",
         context={
             "videos": rows,
+            "groups": groups,
             "fb_page_id": FB_PAGE_ID,
             "scheduled_count": sched_cnt,
             "posted_count": post_cnt,
         },
     )
+
+
+@app.get("/groups", response_class=HTMLResponse)
+async def groups_page(request: Request):
+    now_ts = int(datetime.now(timezone.utc).timestamp())
+    conn, kind = get_db()
+    try:
+        cur = conn.cursor()
+        groups = get_all_groups(cur)
+        sched_cnt, post_cnt = get_counts(cur, kind, now_ts)
+    finally:
+        conn.close()
+
+    return templates.TemplateResponse(
+        request=request,
+        name="groups.html",
+        context={
+            "groups": groups,
+            "scheduled_count": sched_cnt,
+            "posted_count": post_cnt,
+        },
+    )
+
+
+@app.post("/api/groups")
+async def add_group(payload: GroupRequest):
+    name = payload.name.strip()
+    url = payload.url.strip()
+    if not name or not url:
+        raise HTTPException(status_code=400, detail="Shkruaj emrin dhe linkun e grupit.")
+    if "facebook.com" not in url.lower():
+        raise HTTPException(status_code=400, detail="Linku duhet të jetë një grup i vlefshëm në facebook.com.")
+
+    now_utc = datetime.now(timezone.utc).isoformat()
+    conn, kind = get_db()
+    try:
+        cur = conn.cursor()
+        p = "%s" if kind == "postgres" else "?"
+        cur.execute(
+            f"INSERT INTO fb_groups (name, url, created_utc) VALUES ({p}, {p}, {p})",
+            (name, url, now_utc),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    return {"status": "created", "name": name}
+
+
+@app.delete("/api/groups/{group_id}")
+async def delete_group(group_id: int):
+    conn, kind = get_db()
+    try:
+        cur = conn.cursor()
+        p = "%s" if kind == "postgres" else "?"
+        cur.execute(f"DELETE FROM fb_groups WHERE id = {p}", (group_id,))
+        conn.commit()
+    finally:
+        conn.close()
+
+    return {"status": "deleted"}
 
 
 @app.post("/api/generate-copy")
@@ -373,6 +485,7 @@ async def schedule_video(payload: ScheduleRequest):
 
     data = fb_res.json()
     fb_video_id = str(data.get("id", ""))
+    target_groups_json = json.dumps(payload.group_ids)
 
     conn, kind = get_db()
     try:
@@ -380,8 +493,8 @@ async def schedule_video(payload: ScheduleRequest):
         p = "%s" if kind == "postgres" else "?"
         cur.execute(
             f"""
-            INSERT INTO videos (fb_video_id, title, description, filename, object_key, scheduled_ts, scheduled_utc, created_utc)
-            VALUES ({p}, {p}, {p}, {p}, {p}, {p}, {p}, {p})
+            INSERT INTO videos (fb_video_id, title, description, filename, object_key, target_groups, scheduled_ts, scheduled_utc, created_utc)
+            VALUES ({p}, {p}, {p}, {p}, {p}, {p}, {p}, {p}, {p})
             """,
             (
                 fb_video_id,
@@ -389,6 +502,7 @@ async def schedule_video(payload: ScheduleRequest):
                 payload.description,
                 payload.filename,
                 payload.object_key,
+                target_groups_json,
                 scheduled_ts,
                 dt_utc.isoformat(),
                 now_utc.isoformat(),
