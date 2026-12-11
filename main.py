@@ -211,6 +211,10 @@ class GroupRequest(BaseModel):
     url: str
 
 
+class BulkGroupRequest(BaseModel):
+    lines: str
+
+
 @app.get("/", response_class=HTMLResponse)
 async def home(request: Request):
     now_ts = int(datetime.now(timezone.utc).timestamp())
@@ -360,9 +364,6 @@ async def delete_group(group_id: int):
         conn.close()
 
     return {"status": "deleted"}
-
-    class BulkGroupRequest(BaseModel):
-    lines: str
 
 
 @app.post("/api/groups/bulk")
