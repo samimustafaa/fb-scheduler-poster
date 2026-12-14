@@ -59,6 +59,7 @@
       <div class="space-y-6">
         {% for v in videos %}
         {% set share_url = 'https://www.facebook.com/' ~ (fb_page_id | default('243139475541182')) ~ '/videos/' ~ v.fb_video_id if v.fb_video_id else v.file_url %}
+        {% set gs_map = v.group_statuses if v.group_statuses is mapping else {} %}
         <article id="video-card-{{ v.id }}" class="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm">
           <div class="flex flex-col md:flex-row gap-5">
             <!-- Thumbnail -->
@@ -85,7 +86,7 @@
             <div class="flex-1 min-w-0">
               <div class="flex items-start justify-between gap-3">
                 <div>
-                  <h2 class="text-lg font-semibold text-slate-900 leading-snug">{{ v.title or 'Pa titull' }}</h2>
+                  <h2 id="video-title-{{ v.id }}" class="text-lg font-semibold text-slate-900 leading-snug">{{ v.title or 'Pa titull' }}</h2>
                   <p class="text-xs text-slate-500 mt-1">
                     Postuar më: <span class="local-time font-medium text-slate-700" data-ts="{{ v.scheduled_ts }}"></span>
                   </p>
@@ -141,6 +142,8 @@
                         {% set is_shared = g.id in sg_raw %}
                       {% endif %}
 
+                      {% set g_status = gs_map.get(g.id | string) or gs_map.get(g.id) or ('approved' if is_shared else '') %}
+
                       <label class="flex items-center justify-between gap-2 p-2 rounded-lg border border-slate-200 hover:bg-slate-50 cursor-pointer text-xs">
                         <div class="flex items-center gap-2 min-w-0">
                           <input
@@ -149,15 +152,16 @@
                             value="{{ g.id }}"
                             data-name="{{ g.name }}"
                             data-url="{{ g.url }}"
+                            data-status="{{ g_status }}"
                             {% if is_checked %}checked{% endif %}
                           />
                           <span class="truncate font-medium text-slate-700">{{ g.name }}</span>
                         </div>
                         <span
                           id="shared-badge-{{ v.id }}-{{ g.id }}"
-                          class="shrink-0 text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 {% if not is_shared %}hidden{% endif %}"
+                          class="shrink-0 text-[11px] font-semibold px-2 py-0.5 rounded-full border {% if g_status == 'pending' %}bg-amber-50 text-amber-700 border-amber-200{% elif g_status == 'declined' %}bg-red-50 text-red-700 border-red-200{% elif g_status == 'approved' %}bg-emerald-50 text-emerald-700 border-emerald-200{% else %}hidden{% endif %}"
                         >
-                          Postuar ✓
+                          {% if g_status == 'pending' %}Në Pritje ⏳{% elif g_status == 'declined' %}Refuzuar ❌{% elif g_status == 'approved' %}Miratuar ✓{% endif %}
                         </span>
                       </label>
                     {% endfor %}
@@ -181,6 +185,15 @@
                     class="hidden inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 transition disabled:opacity-60"
                   >
                     <span>Shpërnda Automatikisht (Extension)</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    id="btn-ext-check-{{ v.id }}"
+                    onclick="startStatusCheck({{ v.id }}, '{{ share_url }}', this)"
+                    class="hidden inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700 transition disabled:opacity-60"
+                  >
+                    <span>Kontrollo Statusin</span>
                   </button>
 
                   <button
@@ -229,6 +242,27 @@
         : `<span>${defaultText}</span>`;
     }
 
+    function applyStatusBadge(videoId, groupId, status) {
+      const badge = document.getElementById(`shared-badge-${videoId}-${groupId}`);
+      const cb = document.querySelector(`.group-checkbox-${videoId}[value="${groupId}"]`);
+      if (cb) cb.dataset.status = status || "";
+      if (!badge) return;
+
+      if (status === "pending") {
+        badge.className = "shrink-0 text-[11px] font-semibold px-2 py-0.5 rounded-full border bg-amber-50 text-amber-700 border-amber-200";
+        badge.textContent = "Në Pritje ⏳";
+      } else if (status === "declined") {
+        badge.className = "shrink-0 text-[11px] font-semibold px-2 py-0.5 rounded-full border bg-red-50 text-red-700 border-red-200";
+        badge.textContent = "Refuzuar ❌";
+      } else if (status === "approved") {
+        badge.className = "shrink-0 text-[11px] font-semibold px-2 py-0.5 rounded-full border bg-emerald-50 text-emerald-700 border-emerald-200";
+        badge.textContent = "Miratuar ✓";
+      } else {
+        badge.className = "hidden";
+        badge.textContent = "";
+      }
+    }
+
     // Format UTC timestamps to user's local time
     document.querySelectorAll(".local-time").forEach((el) => {
       const ts = Number(el.dataset.ts);
@@ -251,12 +285,11 @@
         badge.className = "inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200";
         badge.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-500"></span> Extension Aktiv ✓`;
       }
-      document.querySelectorAll('[id^="btn-ext-share-"]').forEach((btn) => {
+      document.querySelectorAll('[id^="btn-ext-share-"], [id^="btn-ext-check-"]').forEach((btn) => {
         btn.classList.remove("hidden");
       });
     }
 
-    // Detect Chrome Extension
     function pingExtension() {
       window.postMessage({ type: "FB_EXT_PING" }, "*");
     }
@@ -276,6 +309,7 @@
           id: Number(cb.value),
           name: cb.dataset.name,
           url: cb.dataset.url,
+          status: cb.dataset.status || "",
         });
       });
       return selected;
@@ -324,7 +358,6 @@
         return;
       }
 
-      // Save selected groups first
       await fetch(`/api/videos/${videoId}/groups`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
@@ -358,6 +391,47 @@
       );
     }
 
+    function startStatusCheck(videoId, videoUrl, btn) {
+      const selected = getSelectedGroups(videoId);
+      const pendingFirst = selected.filter((g) => g.status === "pending");
+      const toCheck = pendingFirst.length > 0 ? pendingFirst : selected;
+
+      if (toCheck.length === 0) {
+        alert("Zgjidh të paktën një grup për të kontrolluar statusin.");
+        return;
+      }
+
+      const titleEl = document.getElementById(`video-title-${videoId}`);
+      const videoTitle = titleEl ? titleEl.textContent.trim() : "";
+
+      const progressBox = document.getElementById(`ext-progress-${videoId}`);
+      const progressText = document.getElementById(`ext-progress-text-${videoId}`);
+      const errorsBox = document.getElementById(`ext-errors-${videoId}`);
+      const stopBtn = document.getElementById(`btn-ext-stop-${videoId}`);
+
+      progressBox.classList.remove("hidden");
+      progressBox.className = "mt-3 rounded-xl border border-blue-200 bg-blue-50 px-3.5 py-2.5 text-xs text-blue-900";
+      progressText.textContent = `Duke kontrolluar statusin në ${toCheck.length} grupe...`;
+      errorsBox.innerHTML = "";
+
+      setButtonLoading(btn, true, "Duke kontrolluar...", "Kontrollo Statusin");
+      if (stopBtn) {
+        setButtonLoading(stopBtn, false, "", "Ndalo");
+        stopBtn.classList.remove("hidden");
+      }
+
+      window.postMessage(
+        {
+          type: "FB_EXT_CHECK_STATUS",
+          videoId,
+          videoUrl,
+          videoTitle,
+          groups: toCheck,
+        },
+        "*"
+      );
+    }
+
     function stopExtensionShare(videoId, btn) {
       setButtonLoading(btn, true, "Duke u ndaluar...", "Ndalo");
       const progressText = document.getElementById(`ext-progress-text-${videoId}`);
@@ -367,14 +441,13 @@
       window.postMessage({ type: "FB_EXT_STOP_SHARE" }, "*");
     }
 
-    async function markGroupShared(videoId, groupId) {
-      const badge = document.getElementById(`shared-badge-${videoId}-${groupId}`);
-      if (badge) badge.classList.remove("hidden");
+    async function markGroupShared(videoId, groupId, status = "approved") {
+      applyStatusBadge(videoId, groupId, status);
       try {
         await fetch(`/api/videos/${videoId}/mark-shared`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ group_id: groupId }),
+          body: JSON.stringify({ group_id: groupId, status }),
         });
       } catch (_) {}
     }
@@ -397,6 +470,18 @@
       }
     }
 
+    function resetActionButtons(vid) {
+      const shareBtn = document.getElementById(`btn-ext-share-${vid}`);
+      const checkBtn = document.getElementById(`btn-ext-check-${vid}`);
+      const stopBtn = document.getElementById(`btn-ext-stop-${vid}`);
+      setButtonLoading(shareBtn, false, "", "Shpërnda Automatikisht (Extension)");
+      setButtonLoading(checkBtn, false, "", "Kontrollo Statusin");
+      if (stopBtn) {
+        setButtonLoading(stopBtn, false, "", "Ndalo");
+        stopBtn.classList.add("hidden");
+      }
+    }
+
     // Listen to events coming back from the Chrome Extension
     window.addEventListener("message", (event) => {
       if (event.source !== window || !event.data || !event.data.type) return;
@@ -408,7 +493,7 @@
       }
 
       if (msg.type === "FB_EXT_BUSY") {
-        alert(msg.error || "Një shpërndarje tjetër është duke u kryer tani.");
+        alert(msg.error || "Një proces tjetër është duke u kryer tani.");
         return;
       }
 
@@ -418,13 +503,15 @@
       const progressBox = document.getElementById(`ext-progress-${vid}`);
       const progressText = document.getElementById(`ext-progress-text-${vid}`);
       const errorsBox = document.getElementById(`ext-errors-${vid}`);
-      const shareBtn = document.getElementById(`btn-ext-share-${vid}`);
-      const stopBtn = document.getElementById(`btn-ext-stop-${vid}`);
 
       if (msg.type === "FB_EXT_PROGRESS" && progressText) {
         progressText.textContent = `${msg.index}/${msg.total} — Po postohet te "${msg.groupName}"...`;
+      } else if (msg.type === "FB_EXT_CHECK_PROGRESS" && progressText) {
+        progressText.textContent = `${msg.index}/${msg.total} — Po kontrollohet statusi te "${msg.groupName}"...`;
       } else if (msg.type === "FB_EXT_GROUP_DONE") {
-        markGroupShared(vid, msg.groupId);
+        markGroupShared(vid, msg.groupId, msg.status || "approved");
+      } else if (msg.type === "FB_EXT_STATUS_RESULT") {
+        markGroupShared(vid, msg.groupId, msg.status);
       } else if (msg.type === "FB_EXT_GROUP_ERROR" && errorsBox) {
         const line = document.createElement("div");
         line.textContent = `⚠️ ${msg.groupName}: ${msg.error}`;
@@ -434,32 +521,26 @@
           progressBox.className = "mt-3 rounded-xl border border-red-300 bg-red-50 px-3.5 py-2.5 text-xs text-red-900 font-medium";
           progressText.textContent = `⛔ ${msg.error}`;
         }
-        setButtonLoading(shareBtn, false, "", "Shpërnda Automatikisht (Extension)");
-        if (stopBtn) {
-          setButtonLoading(stopBtn, false, "", "Ndalo");
-          stopBtn.classList.add("hidden");
-        }
+        resetActionButtons(vid);
         alert(msg.error);
       } else if (msg.type === "FB_EXT_ALL_DONE") {
         if (progressBox && progressText) {
           progressBox.className = "mt-3 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs text-emerald-900";
           progressText.textContent = `✓ Përfundoi! U shpërnda me sukses në ${msg.successCount}/${msg.total} grupe.`;
         }
-        setButtonLoading(shareBtn, false, "", "Shpërnda Automatikisht (Extension)");
-        if (stopBtn) {
-          setButtonLoading(stopBtn, false, "", "Ndalo");
-          stopBtn.classList.add("hidden");
+        resetActionButtons(vid);
+      } else if (msg.type === "FB_EXT_CHECK_DONE") {
+        if (progressBox && progressText) {
+          progressBox.className = "mt-3 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs text-emerald-900";
+          progressText.textContent = `✓ Kontrolli përfundoi për ${msg.total} grupe.`;
         }
-      } else if (msg.type === "FB_EXT_STOPPED") {
+        resetActionButtons(vid);
+      } else if (msg.type === "FB_EXT_STOPPED" || msg.type === "FB_EXT_CHECK_STOPPED") {
         if (progressBox && progressText) {
           progressBox.className = "mt-3 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900";
-          progressText.textContent = `⏹ U ndalua (${msg.successCount}/${msg.total} grupe u postuan).`;
+          progressText.textContent = "⏹ Procesi u ndalua.";
         }
-        setButtonLoading(shareBtn, false, "", "Shpërnda Automatikisht (Extension)");
-        if (stopBtn) {
-          setButtonLoading(stopBtn, false, "", "Ndalo");
-          stopBtn.classList.add("hidden");
-        }
+        resetActionButtons(vid);
       }
     });
   </script>

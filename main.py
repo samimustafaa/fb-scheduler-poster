@@ -4,7 +4,7 @@ import sqlite3
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import List
+from typing import List, Optional
 
 import boto3
 import requests
@@ -156,6 +156,7 @@ def init_db():
                     thumbnail TEXT NOT NULL DEFAULT '',
                     target_groups TEXT NOT NULL DEFAULT '[]',
                     shared_groups TEXT NOT NULL DEFAULT '[]',
+                    group_statuses TEXT NOT NULL DEFAULT '{}',
                     scheduled_ts BIGINT NOT NULL,
                     scheduled_utc TEXT NOT NULL,
                     created_utc TEXT NOT NULL
@@ -166,6 +167,7 @@ def init_db():
             cur.execute("ALTER TABLE videos ADD COLUMN IF NOT EXISTS thumbnail TEXT NOT NULL DEFAULT ''")
             cur.execute("ALTER TABLE videos ADD COLUMN IF NOT EXISTS target_groups TEXT NOT NULL DEFAULT '[]'")
             cur.execute("ALTER TABLE videos ADD COLUMN IF NOT EXISTS shared_groups TEXT NOT NULL DEFAULT '[]'")
+            cur.execute("ALTER TABLE videos ADD COLUMN IF NOT EXISTS group_statuses TEXT NOT NULL DEFAULT '{}'")
             cur.execute(
                 """
                 CREATE TABLE IF NOT EXISTS fb_groups (
@@ -189,6 +191,7 @@ def init_db():
                     thumbnail TEXT NOT NULL DEFAULT '',
                     target_groups TEXT NOT NULL DEFAULT '[]',
                     shared_groups TEXT NOT NULL DEFAULT '[]',
+                    group_statuses TEXT NOT NULL DEFAULT '{}',
                     scheduled_ts INTEGER NOT NULL,
                     scheduled_utc TEXT NOT NULL,
                     created_utc TEXT NOT NULL
@@ -200,6 +203,7 @@ def init_db():
                 "ALTER TABLE videos ADD COLUMN thumbnail TEXT NOT NULL DEFAULT ''",
                 "ALTER TABLE videos ADD COLUMN target_groups TEXT NOT NULL DEFAULT '[]'",
                 "ALTER TABLE videos ADD COLUMN shared_groups TEXT NOT NULL DEFAULT '[]'",
+                "ALTER TABLE videos ADD COLUMN group_statuses TEXT NOT NULL DEFAULT '{}'",
             ]:
                 try:
                     cur.execute(col_sql)
@@ -254,6 +258,11 @@ def enrich_videos(rows):
             item["shared_group_ids"] = json.loads(item.get("shared_groups") or "[]")
         except Exception:
             item["shared_group_ids"] = []
+        try:
+            parsed_gs = json.loads(item.get("group_statuses") or "{}")
+            item["group_statuses"] = parsed_gs if isinstance(parsed_gs, dict) else {}
+        except Exception:
+            item["group_statuses"] = {}
 
         if not item.get("thumbnail") and FB_PAGE_ACCESS_TOKEN and item.get("fb_video_id"):
             try:
@@ -316,6 +325,13 @@ class VideoUpdateRequest(BaseModel):
 
 class GroupIdsRequest(BaseModel):
     group_ids: List[int] = []
+    target_groups: List[int] = []
+
+
+class MarkSharedRequest(BaseModel):
+    group_id: Optional[int] = None
+    group_ids: List[int] = []
+    status: str = "approved"
 
 
 class GroupRequest(BaseModel):
@@ -658,8 +674,8 @@ async def schedule_video(payload: ScheduleRequest):
         p = "%s" if kind == "postgres" else "?"
         cur.execute(
             f"""
-            INSERT INTO videos (fb_video_id, title, description, filename, object_key, thumbnail, target_groups, shared_groups, scheduled_ts, scheduled_utc, created_utc)
-            VALUES ({p}, {p}, {p}, {p}, {p}, {p}, {p}, {p}, {p}, {p}, {p})
+            INSERT INTO videos (fb_video_id, title, description, filename, object_key, thumbnail, target_groups, shared_groups, group_statuses, scheduled_ts, scheduled_utc, created_utc)
+            VALUES ({p}, {p}, {p}, {p}, {p}, {p}, {p}, {p}, {p}, {p}, {p}, {p})
             """,
             (
                 fb_video_id,
@@ -670,6 +686,7 @@ async def schedule_video(payload: ScheduleRequest):
                 thumb,
                 target_groups_json,
                 "[]",
+                "{}",
                 scheduled_ts,
                 dt_utc.isoformat(),
                 now_utc.isoformat(),
@@ -689,42 +706,71 @@ async def schedule_video(payload: ScheduleRequest):
 
 @app.put("/api/videos/{video_id}/groups")
 async def update_video_groups(video_id: int, payload: GroupIdsRequest):
+    ids = payload.group_ids or payload.target_groups
     conn, kind = get_db()
     try:
         cur = conn.cursor()
         p = "%s" if kind == "postgres" else "?"
         cur.execute(
             f"UPDATE videos SET target_groups = {p} WHERE id = {p}",
-            (json.dumps(payload.group_ids), video_id),
+            (json.dumps(ids), video_id),
         )
         conn.commit()
-        return {"status": "updated", "count": len(payload.group_ids)}
+        return {"status": "updated", "count": len(ids)}
     finally:
         release_db(conn, kind)
 
 
 @app.post("/api/videos/{video_id}/mark-shared")
-async def mark_video_shared(video_id: int, payload: GroupIdsRequest):
+async def mark_video_shared(video_id: int, payload: MarkSharedRequest):
     conn, kind = get_db()
     try:
         cur = conn.cursor()
         p = "%s" if kind == "postgres" else "?"
-        cur.execute(f"SELECT shared_groups FROM videos WHERE id = {p}", (video_id,))
+        cur.execute(f"SELECT shared_groups, group_statuses FROM videos WHERE id = {p}", (video_id,))
         row = cur.fetchone()
         if not row:
             raise HTTPException(status_code=404, detail="Videoja nuk u gjet.")
-        raw = row["shared_groups"] if isinstance(row, dict) else row[0]
+
+        raw_shared = row["shared_groups"] if isinstance(row, dict) else row[0]
+        raw_statuses = row["group_statuses"] if isinstance(row, dict) else row[1]
+
         try:
-            existing = json.loads(raw or "[]")
+            existing_shared = json.loads(raw_shared or "[]")
         except Exception:
-            existing = []
-        merged = list(dict.fromkeys(existing + payload.group_ids))
+            existing_shared = []
+
+        try:
+            statuses = json.loads(raw_statuses or "{}")
+            if not isinstance(statuses, dict):
+                statuses = {}
+        except Exception:
+            statuses = {}
+
+        ids = list(payload.group_ids)
+        if payload.group_id is not None and payload.group_id not in ids:
+            ids.append(payload.group_id)
+
+        status_val = payload.status if payload.status in {"approved", "pending", "declined"} else "approved"
+
+        for gid in ids:
+            statuses[str(gid)] = status_val
+            if status_val in {"approved", "pending"}:
+                if gid not in existing_shared:
+                    existing_shared.append(gid)
+            elif status_val == "declined":
+                existing_shared = [x for x in existing_shared if x != gid]
+
         cur.execute(
-            f"UPDATE videos SET shared_groups = {p} WHERE id = {p}",
-            (json.dumps(merged), video_id),
+            f"UPDATE videos SET shared_groups = {p}, group_statuses = {p} WHERE id = {p}",
+            (json.dumps(existing_shared), json.dumps(statuses), video_id),
         )
         conn.commit()
-        return {"status": "updated", "shared_group_ids": merged}
+        return {
+            "status": "updated",
+            "shared_group_ids": existing_shared,
+            "group_statuses": statuses,
+        }
     finally:
         release_db(conn, kind)
 
