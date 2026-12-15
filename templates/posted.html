@@ -233,6 +233,7 @@
   <script>
     const SPINNER_SVG = `<svg class="animate-spin h-3.5 w-3.5" viewBox="0 0 24 24" fill="none"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z"></path></svg>`;
     let extensionReady = false;
+    let checkWatchdog = null;
 
     function setButtonLoading(btn, isLoading, loadingText, defaultText) {
       if (!btn) return;
@@ -430,15 +431,25 @@
         },
         "*"
       );
+
+      clearTimeout(checkWatchdog);
+      checkWatchdog = setTimeout(() => {
+        resetActionButtons(videoId);
+        if (progressBox && progressText) {
+          progressBox.className = "mt-3 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900";
+          progressText.textContent = "⚠️ Extension-i nuk u përgjigj. Bëj Reload te chrome://extensions dhe Refresh kësaj faqeje.";
+        }
+      }, 4000);
     }
 
     function stopExtensionShare(videoId, btn) {
+      clearTimeout(checkWatchdog);
       setButtonLoading(btn, true, "Duke u ndaluar...", "Ndalo");
       const progressText = document.getElementById(`ext-progress-text-${videoId}`);
       if (progressText) {
         progressText.textContent = "Duke u ndaluar...";
       }
-      window.postMessage({ type: "FB_EXT_STOP_SHARE" }, "*");
+      window.postMessage({ type: "FB_EXT_STOP_SHARE", videoId }, "*");
     }
 
     async function markGroupShared(videoId, groupId, status = "approved") {
@@ -492,7 +503,9 @@
         return;
       }
 
-      if (msg.type === "FB_EXT_BUSY") {
+      if (msg.type === "FB_EXT_BUSY" || msg.type === "FB_EXT_CONTEXT_ERROR") {
+        clearTimeout(checkWatchdog);
+        if (msg.videoId) resetActionButtons(msg.videoId);
         alert(msg.error || "Një proces tjetër është duke u kryer tani.");
         return;
       }
@@ -507,10 +520,12 @@
       if (msg.type === "FB_EXT_PROGRESS" && progressText) {
         progressText.textContent = `${msg.index}/${msg.total} — Po postohet te "${msg.groupName}"...`;
       } else if (msg.type === "FB_EXT_CHECK_PROGRESS" && progressText) {
+        clearTimeout(checkWatchdog);
         progressText.textContent = `${msg.index}/${msg.total} — Po kontrollohet statusi te "${msg.groupName}"...`;
       } else if (msg.type === "FB_EXT_GROUP_DONE") {
         markGroupShared(vid, msg.groupId, msg.status || "approved");
       } else if (msg.type === "FB_EXT_STATUS_RESULT") {
+        clearTimeout(checkWatchdog);
         markGroupShared(vid, msg.groupId, msg.status);
       } else if (msg.type === "FB_EXT_GROUP_ERROR" && errorsBox) {
         const line = document.createElement("div");
@@ -530,12 +545,14 @@
         }
         resetActionButtons(vid);
       } else if (msg.type === "FB_EXT_CHECK_DONE") {
+        clearTimeout(checkWatchdog);
         if (progressBox && progressText) {
           progressBox.className = "mt-3 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs text-emerald-900";
           progressText.textContent = `✓ Kontrolli përfundoi për ${msg.total} grupe.`;
         }
         resetActionButtons(vid);
       } else if (msg.type === "FB_EXT_STOPPED" || msg.type === "FB_EXT_CHECK_STOPPED") {
+        clearTimeout(checkWatchdog);
         if (progressBox && progressText) {
           progressBox.className = "mt-3 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900";
           progressText.textContent = "⏹ Procesi u ndalua.";
